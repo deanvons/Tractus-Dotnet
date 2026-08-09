@@ -19,3 +19,11 @@ CREATE TABLE exercise (
     movement_pattern TEXT NOT NULL,
     primary_muscle TEXT NOT NULL
 );
+
+-- NOTE: session only persists the header — id and date. SessionEntry stays in-memory;
+-- see the phase-03 README's "What to notice in the code" for why this is a deliberate,
+-- called-out scope, not an oversight.
+CREATE TABLE session (
+    id TEXT PRIMARY KEY,
+    date TEXT NOT NULL
+);
