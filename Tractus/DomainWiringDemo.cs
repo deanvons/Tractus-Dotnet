@@ -103,7 +103,7 @@ public class DomainWiringDemo
         profile.AddSession(session);
         profile.AddSession(session2);
 
-        Console.WriteLine("Tractus.NET — phase-03 domain wiring demo (via repositories, no SQL in this file)");
+        Console.WriteLine("Tractus.NET — phase-05 domain wiring demo (via EF Core repositories, no SQL in this file)");
         Console.WriteLine("Exercise catalogue:");
         foreach (var exercise in catalogue)
         {
@@ -121,14 +121,33 @@ public class DomainWiringDemo
         Console.WriteLine(profile);
 
         Console.WriteLine();
-        Console.WriteLine("Session headers round-tripped through AdoSessionRepository (entries not persisted yet):");
+        Console.WriteLine("Sessions round-tripped through EfSessionRepository (entries genuinely persisted, via .Include()):");
         foreach (var persisted in persistedSessions)
         {
-            Console.WriteLine($"  Session {persisted.Id} [{persisted.Date}] — {persisted.Entries.Count} entries (not stored)");
+            Console.WriteLine($"  Session {persisted.Id} [{persisted.Date}] — {persisted.Entries.Count} entries");
         }
 
         // SOLUTION (Challenge 5, stretch): SELECT COUNT(*) via the repository, no
         // row-fetching or mapping involved.
         Console.WriteLine($"Session row count (via COUNT(*), no rows fetched): {sessionRepository.Count()}");
+
+        // SOLUTION (phase-05 Challenge 3): retrieve every exercise in a given category
+        // via LINQ instead of hand-written SQL.
+        Console.WriteLine();
+        Console.WriteLine("Exercises in category 'Anti-Rotation / SI':");
+        foreach (var exercise in exerciseRepository.FindByCategory("Anti-Rotation / SI"))
+        {
+            Console.WriteLine($"  {exercise}");
+        }
+
+        /* SOLUTION (phase-05 Challenge 5, stretch): delete session2 and confirm — by
+         * querying SessionEntries directly, before and after — that the cascade-delete
+         * rule configured in TractusDbContext actually removed its entries too, not
+         * just the session row itself. */
+        var entriesBeforeDelete = sessionRepository.CountEntriesForSession(session2.Id);
+        sessionRepository.DeleteById(session2.Id);
+        var entriesAfterDelete = sessionRepository.CountEntriesForSession(session2.Id);
+        Console.WriteLine();
+        Console.WriteLine($"Cascade-delete check: session2 had {entriesBeforeDelete} entries before delete, {entriesAfterDelete} after.");
     }
 }

@@ -38,4 +38,20 @@ public class EfSessionRepository : ISessionRepository
     }
 
     public int Count() => context.Sessions.Count();
+
+    // SOLUTION (phase-05 Challenge 5, stretch): removing the Session is enough — the
+    // cascade-delete rule configured in TractusDbContext removes its SessionEntry rows
+    // too, at the database level, without this method touching them at all.
+    public void DeleteById(Guid sessionId)
+    {
+        var session = context.Sessions.Single(s => s.Id == sessionId);
+        context.Sessions.Remove(session);
+        context.SaveChanges();
+    }
+
+    // SOLUTION (phase-05 Challenge 5, stretch): queries SessionEntries directly via the
+    // shadow "SessionId" property (EF.Property<T> is how you query a shadow property in
+    // LINQ, since there's no C# property to write `entry.SessionId` against).
+    public int CountEntriesForSession(Guid sessionId) =>
+        context.SessionEntries.Count(entry => EF.Property<Guid>(entry, "SessionId") == sessionId);
 }

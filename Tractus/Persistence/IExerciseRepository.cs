@@ -13,4 +13,7 @@ public interface IExerciseRepository
 
     // SOLUTION (Challenge 3): remove a single exercise from the catalogue by id.
     void DeleteById(Guid exerciseId);
+
+    // SOLUTION (phase-05 Challenge 3): retrieve every exercise in a given category.
+    IReadOnlyList<Exercise> FindByCategory(string category);
 }

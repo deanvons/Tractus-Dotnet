@@ -41,4 +41,9 @@ public class EfExerciseRepository : IExerciseRepository
         context.Exercises.Remove(exercise);
         context.SaveChanges();
     }
+
+    // SOLUTION (phase-05 Challenge 3): a LINQ Where clause instead of a hand-written
+    // parameterized SQL WHERE — EF Core translates this into SQL itself.
+    public IReadOnlyList<Exercise> FindByCategory(string category) =>
+        context.Exercises.Where(e => e.Category == category).ToList();
 }
