@@ -51,6 +51,13 @@ static void DemoDomainWiring()
 
         RunSchema(connection);
         InsertExercises(connection, seedCatalogue);
+
+        /* SOLUTION (Challenge 3): update one exercise's category after seeding, then
+         * select the catalogue again to confirm the change persisted. Goblet Squat was
+         * seeded as "Bilateral Lower Body" — this reclassifies it as "Squat" instead. */
+        var gobletSquat = seedCatalogue.Single(e => e.Name == "Goblet Squat");
+        UpdateExerciseCategory(connection, gobletSquat.Id, "Squat");
+
         catalogue = SelectAllExercises(connection);
     }
     catch (DbException ex)
@@ -154,8 +161,8 @@ static void InsertExercises(DbConnection connection, IEnumerable<Exercise> exerc
     {
         using DbCommand command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO exercise (id, name, category, movement_pattern, primary_muscle)
-            VALUES (@id, @name, @category, @movement_pattern, @primary_muscle);
+            INSERT INTO exercise (id, name, movement_category, movement_pattern, primary_muscle)
+            VALUES (@id, @name, @movement_category, @movement_pattern, @primary_muscle);
             """;
 
         // NOTE: every value is bound through a parameter — @id, @name, and so on — not
@@ -163,7 +170,7 @@ static void InsertExercises(DbConnection connection, IEnumerable<Exercise> exerc
         // decision" for why that distinction matters.
         AddParameter(command, "@id", exercise.Id.ToString());
         AddParameter(command, "@name", exercise.Name);
-        AddParameter(command, "@category", exercise.Category);
+        AddParameter(command, "@movement_category", exercise.Category);
         AddParameter(command, "@movement_pattern", exercise.MovementPattern);
         AddParameter(command, "@primary_muscle", exercise.PrimaryMuscle);
 
@@ -174,7 +181,7 @@ static void InsertExercises(DbConnection connection, IEnumerable<Exercise> exerc
 static List<Exercise> SelectAllExercises(DbConnection connection)
 {
     using DbCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT id, name, category, movement_pattern, primary_muscle FROM exercise;";
+    command.CommandText = "SELECT id, name, movement_category, movement_pattern, primary_muscle FROM exercise;";
 
     var results = new List<Exercise>();
 
@@ -195,7 +202,7 @@ static Exercise MapRowToExercise(DbDataReader reader)
 {
     var id = Guid.Parse(reader.GetString(reader.GetOrdinal("id")));
     var name = reader.GetString(reader.GetOrdinal("name"));
-    var category = reader.GetString(reader.GetOrdinal("category"));
+    var category = reader.GetString(reader.GetOrdinal("movement_category"));
     var movementPattern = reader.GetString(reader.GetOrdinal("movement_pattern"));
     var primaryMuscle = reader.GetString(reader.GetOrdinal("primary_muscle"));
 
@@ -208,4 +215,17 @@ static void AddParameter(DbCommand command, string name, string value)
     parameter.ParameterName = name;
     parameter.Value = value;
     command.Parameters.Add(parameter);
+}
+
+// SOLUTION (Challenge 3): a parameterized UPDATE, the same pattern as InsertExercises
+// but for a single column on a single row, identified by id.
+static void UpdateExerciseCategory(DbConnection connection, Guid exerciseId, string newCategory)
+{
+    using DbCommand command = connection.CreateCommand();
+    command.CommandText = "UPDATE exercise SET movement_category = @movement_category WHERE id = @id;";
+
+    AddParameter(command, "@movement_category", newCategory);
+    AddParameter(command, "@id", exerciseId.ToString());
+
+    command.ExecuteNonQuery();
 }
