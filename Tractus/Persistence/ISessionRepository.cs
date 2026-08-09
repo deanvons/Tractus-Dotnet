@@ -9,4 +9,7 @@ public interface ISessionRepository
 {
     IReadOnlyList<Session> GetAll();
     void Insert(Session session);
+
+    // SOLUTION (Challenge 5, stretch): count session rows without fetching or mapping any.
+    int Count();
 }

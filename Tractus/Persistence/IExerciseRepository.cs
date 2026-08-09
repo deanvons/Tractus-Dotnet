@@ -10,4 +10,7 @@ public interface IExerciseRepository
     IReadOnlyList<Exercise> GetAll();
     void Insert(Exercise exercise);
     void UpdateCategory(Guid exerciseId, string newCategory);
+
+    // SOLUTION (Challenge 3): remove a single exercise from the catalogue by id.
+    void DeleteById(Guid exerciseId);
 }

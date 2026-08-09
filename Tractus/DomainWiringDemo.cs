@@ -28,6 +28,11 @@ public class DomainWiringDemo
             new(Guid.NewGuid(), "Chest Supported Row", "Horizontal Pull", "Pull", "Upper Back"),
             new(Guid.NewGuid(), "Pallof Press", "Anti-Rotation / SI", "Anti-Rotation", "Core"),
             new(Guid.NewGuid(), "Goblet Squat", "Bilateral Lower Body", "Squat", "Quadriceps"),
+            /* SOLUTION (Challenge 3): a seventh catalogue entry, seeded and then
+             * deleted below, deliberately never wired into a SessionEntry so removing
+             * it doesn't disturb the catalogue[n] indices the session-building code
+             * further down still relies on. */
+            new(Guid.NewGuid(), "Face Pull", "Horizontal Pull", "Pull", "Rear Delts"),
         };
 
         foreach (var exercise in seedCatalogue)
@@ -37,6 +42,12 @@ public class DomainWiringDemo
 
         var gobletSquat = seedCatalogue.Single(e => e.Name == "Goblet Squat");
         exerciseRepository.UpdateCategory(gobletSquat.Id, "Squat");
+
+        /* SOLUTION (Challenge 3): remove one exercise from the catalogue before it's
+         * printed — Face Pull, the seventh seed entry, which nothing below references
+         * by index. */
+        var facePull = seedCatalogue.Single(e => e.Name == "Face Pull");
+        exerciseRepository.DeleteById(facePull.Id);
 
         var catalogue = exerciseRepository.GetAll();
 
@@ -115,5 +126,9 @@ public class DomainWiringDemo
         {
             Console.WriteLine($"  Session {persisted.Id} [{persisted.Date}] — {persisted.Entries.Count} entries (not stored)");
         }
+
+        // SOLUTION (Challenge 5, stretch): SELECT COUNT(*) via the repository, no
+        // row-fetching or mapping involved.
+        Console.WriteLine($"Session row count (via COUNT(*), no rows fetched): {sessionRepository.Count()}");
     }
 }

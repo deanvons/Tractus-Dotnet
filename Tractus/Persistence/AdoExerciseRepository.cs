@@ -61,6 +61,18 @@ public class AdoExerciseRepository : IExerciseRepository
         command.ExecuteNonQuery();
     }
 
+    // SOLUTION (Challenge 3): same parameterized shape as UpdateCategory, a DELETE
+    // instead of an UPDATE.
+    public void DeleteById(Guid exerciseId)
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM exercise WHERE id = @id;";
+
+        AddParameter(command, "@id", exerciseId.ToString());
+
+        command.ExecuteNonQuery();
+    }
+
     /* Maps a single DbDataReader row back into an Exercise, entirely by hand — the same
      * mapping phase-02 wrote once and used from a single function. Here it's written
      * once and used from every method on this class, which is as far as this phase

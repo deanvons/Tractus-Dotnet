@@ -44,6 +44,17 @@ public class AdoSessionRepository : ISessionRepository
         command.ExecuteNonQuery();
     }
 
+    // SOLUTION (Challenge 5, stretch): SELECT COUNT(*) instead of SELECT * — no row
+    // fetching, no mapping, just the number.
+    public int Count()
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM session;";
+
+        var count = command.ExecuteScalar();
+        return Convert.ToInt32(count);
+    }
+
     // NOTE: only Id and Date are read back — the resulting Session has no entries.
     private static Session MapRow(DbDataReader reader)
     {
