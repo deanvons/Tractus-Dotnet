@@ -349,7 +349,21 @@ dotnet run --project Tractus
 The console output looks similar to `phase-04`'s, with one real difference worth watching
 for: the "session headers round-tripped" section from `phase-03`/`phase-04` — sessions
 coming back with zero entries — is gone. Sessions read back through `EfSessionRepository`
-now show their actual entries, because `SessionEntry` is finally persisted for real.
+now show their actual entries, because `SessionEntry` is finally persisted for real:
+
+```
+Session [2026-08-09]
+  [done]     Half Kneel Press        SetRepPerSide   Left       3 sets  8 reps  20 kg
+  ...
+Session [2026-08-11]
+  [pending]  Pallof Press            SetRep          Bilateral  3 sets  12 reps
+  [pending]  Goblet Squat            SetRep          Bilateral  4 sets  10 reps  40 kg
+```
+
+You'll also see a lot of `info: Microsoft.EntityFrameworkCore.Database.Command` lines
+above that — EF Core logs every generated SQL statement, including the full `CREATE TABLE`
+statements `EnsureCreated()` produces, by default at startup. Read a few of them; they're
+the direct answer to "what SQL does my C# model actually produce."
 
 ```
 dotnet test
