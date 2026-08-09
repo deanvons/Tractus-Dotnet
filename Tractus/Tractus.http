@@ -1,0 +1,6 @@
+@Tractus_HostAddress = http://localhost:5199
+
+GET {{Tractus_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
