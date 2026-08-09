@@ -265,7 +265,29 @@ dotnet run --project Tractus
 You'll see the exercise catalogue seeded into SQLite and read back out, followed by the same
 session/training-week/profile wiring demo from `phase-01` — except now the `Exercise`
 objects it's built from genuinely passed through a database round-trip first, not just an
-in-memory list.
+in-memory list. It looks like this:
+
+```
+Tractus.NET — phase-02 domain wiring demo (Exercise catalogue round-tripped through SQLite)
+Exercise catalogue:
+  Exercise{Id=..., Name='Half Kneel Press', Category='Vertical Push', ...}
+  Exercise{Id=..., Name='Trap Bar Deadlift', Category='Hinge Power', ...}
+  ...
+
+Session [2026-08-09]
+  [done]     Half Kneel Press        SetRepPerSide   Left       3 sets  8 reps  20 kg
+  ...
+TrainingWeek{WeekNumber=1, StartDate=2026-08-09, Sessions=2}
+TrainingWeek summary: 2 sessions, 6 total entries
+UserProfile{DisplayName='Dean', User=dean, Sessions=2}
+info: Microsoft.Hosting.Lifetime[14]
+      Now listening on: http://localhost:5298
+```
+
+Every `Exercise` in that catalogue exists only because it was inserted into SQLite and read
+back through `SelectAllExercises()` — delete the `INSERT` calls in `InsertExercises()` and
+the catalogue printed above comes back empty, even though `seedCatalogue` in `Program.cs`
+still builds the same six objects in memory.
 
 ```
 dotnet test
