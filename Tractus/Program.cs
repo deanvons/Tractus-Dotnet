@@ -41,6 +41,9 @@ builder.Services.AddScoped<IExerciseRepository, AdoExerciseRepository>();
 builder.Services.AddScoped<ISessionRepository, AdoSessionRepository>();
 builder.Services.AddScoped<DomainWiringDemo>();
 
+// SOLUTION (Challenge 3): a second service, registered and resolved the same way.
+builder.Services.AddScoped<ICatalogueSummary, CatalogueSummary>();
+
 var app = builder.Build();
 
 app.UseHttpsRedirection();
@@ -58,6 +61,24 @@ using (var scope = app.Services.CreateScope())
 {
     var demo = scope.ServiceProvider.GetRequiredService<DomainWiringDemo>();
     demo.Run();
+
+    // SOLUTION (Challenge 3): resolved alongside DomainWiringDemo, from the same scope.
+    var summary = scope.ServiceProvider.GetRequiredService<ICatalogueSummary>();
+    Console.WriteLine($"Catalogue summary: {summary.Describe()}");
+}
+
+/* SOLUTION (Challenge 5, stretch): a second, independent scope. IExerciseRepository is
+ * AddScoped, so this scope gets its own AdoExerciseRepository instance — a different
+ * object from the one the first scope used. But GetAll() still sees every row the first
+ * scope inserted, because DbConnection is AddSingleton: every scope's repository is
+ * constructed with a reference to the exact same open connection, pointed at the exact
+ * same in-memory database. Scoping the repository changes which object handles the call;
+ * it doesn't change which database that object talks to. */
+using (var secondScope = app.Services.CreateScope())
+{
+    var secondScopeExerciseRepository = secondScope.ServiceProvider.GetRequiredService<IExerciseRepository>();
+    var rowsSeenFromSecondScope = secondScopeExerciseRepository.GetAll();
+    Console.WriteLine($"Second scope sees {rowsSeenFromSecondScope.Count} exercise rows (same singleton connection).");
 }
 
 app.Run();
