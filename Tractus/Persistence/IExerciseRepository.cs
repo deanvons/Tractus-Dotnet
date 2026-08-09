@@ -1,0 +1,13 @@
+using Tractus.Domain;
+
+namespace Tractus.Persistence;
+
+/* The data-access contract for Exercise. Notice what's absent: no DbConnection, no
+ * DbCommand, no SQL, anywhere in this file. A caller depending on this interface knows
+ * what operations exist and nothing about how they're carried out. */
+public interface IExerciseRepository
+{
+    IReadOnlyList<Exercise> GetAll();
+    void Insert(Exercise exercise);
+    void UpdateCategory(Guid exerciseId, string newCategory);
+}
