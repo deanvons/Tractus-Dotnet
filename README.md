@@ -282,9 +282,25 @@ dotnet run --project Tractus
 ```
 
 You'll see the same exercise-catalogue and session-wiring output as `phase-02`, plus a new
-line proving the session headers round-tripped through their own table — `Id` and `Date`
-only, with an empty entries list, confirming `AdoSessionRepository`'s scope is exactly what
-this README says it is, not silently more.
+block proving the session headers round-tripped through their own table — `Id` and `Date`
+only, with an empty entries count, confirming `AdoSessionRepository`'s scope is exactly what
+this README says it is, not silently more:
+
+```
+Tractus.NET — phase-03 domain wiring demo (via repositories, no SQL in this file)
+Exercise catalogue:
+  Exercise{Id=..., Name='Half Kneel Press', Category='Vertical Push', ...}
+  ...
+
+Session [2026-08-09]
+  ...
+TrainingWeek summary: 2 sessions, 6 total entries
+UserProfile{DisplayName='Dean', User=dean, Sessions=2}
+
+Session headers round-tripped through AdoSessionRepository (entries not persisted yet):
+  Session ... [2026-08-09] — 0 entries (not stored)
+  Session ... [2026-08-11] — 0 entries (not stored)
+```
 
 ```
 dotnet test
