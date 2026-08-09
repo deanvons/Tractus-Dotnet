@@ -1,17 +1,17 @@
 # Tractus.NET
 
-> **Phase 03 — Repository Pattern with ADO.NET** | Tractus.NET · Web Dev Bootcamp
+> **Phase 04 — Built-in DI and Service Registration** | Tractus.NET · Web Dev Bootcamp
 
-Pulls every SQL statement out of `Program.cs` and behind an interface — same ADO.NET
-underneath, but application code no longer knows or cares that SQL is involved at all.
+Replaces the hand-wired composition root with one line per service — the container builds
+the object graph now, not `Program.cs`.
 
-`phase-02` proved persistence works, at the cost of every connection, command, and reader
-living directly inside `Program.cs`, tangled with the domain-wiring demo that has nothing to
-do with databases. That code was impossible to reuse and effectively untestable in
-isolation — there was no seam anywhere to substitute a fake data source for a test, and no
-single place to look when the schema changed. This branch introduces that seam: a repository
-interface per entity, and an ADO.NET-backed implementation behind it. The SQL doesn't get any
-prettier. It just stops being anyone else's problem.
+`phase-03`'s `Program.cs` constructed `AdoExerciseRepository` and `AdoSessionRepository` by
+hand and passed them into `DomainWiringDemo`'s constructor itself. That's fine at two
+repositories. It's not fine at ten — the wiring block grows by one `new` call per repository,
+and it manages no lifecycle at all: nothing stops the same `DbConnection` from being handed
+to five different places with five different assumptions about who owns it. This branch
+hands that wiring to ASP.NET Core's built-in service container. The SQL underneath doesn't
+change at all — only who calls `new` does.
 
 ---
 
@@ -38,8 +38,8 @@ prettier. It just stops being anyone else's problem.
 | `main` | Base ASP.NET Core shell, no domain yet | Scaffold only |
 | `phase-01_domain_plain-csharp-classes` | POCOs, object relationships, in-memory only | None |
 | `phase-02_persistence_ado-raw-sql` | ADO.NET, `DbCommand`, `DbDataReader`, SQL by hand | None — the pain is the point |
-| `📌 phase-03_persistence_repo-pattern-ado` | **current phase** — Repository pattern, interface + impl, manual DI | Repository pattern |
-| `phase-04_persistence_di-container-registration` | Built-in DI container, `AddScoped`, constructor injection | DI container |
+| `phase-03_persistence_repo-pattern-ado` | Repository pattern, interface + impl, manual DI | Repository pattern |
+| `📌 phase-04_persistence_di-container-registration` | **current phase** — Built-in DI container, `AddScoped`, constructor injection | DI container |
 | `phase-05_orm_efcore-entities-dbcontext` | EF Core entities, `DbContext`, Data Annotations + Fluent API | ORM |
 | `phase-06_orm_generic-repository-base` | Generic `IRepository<T>` / `EfRepository<T>` base | Generic repository |
 | `phase-07_architecture_service-layer-console` | Service layer, three-tier architecture | Service layer |
@@ -58,7 +58,7 @@ prettier. It just stops being anyone else's problem.
 
 ### How challenges work
 
-Additive challenges from `phase-02` are solved in the first commit of this branch — look
+Additive challenges from `phase-03` are solved in the first commit of this branch — look
 for the `SOLUTION:` commit at the top of this branch's git history.
 
 ```bash
@@ -66,163 +66,188 @@ git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — what would break with string-interpolated SQL
+### Challenge 1 — two repositories, two different connections to `:memory:`
 
-An `Exercise.Name` containing a single quote followed by SQL — something like
-`O'Brien'; DROP TABLE exercise; --` — would break a string-interpolated `INSERT` in two
-ways. First, the stray `'` alone would produce invalid SQL and throw at execution time.
-Second, and worse, if it happened to parse, the trailing `DROP TABLE exercise;` would
-execute as a second statement — the exact SQL-injection shape parameterized commands exist
-to prevent. A `DbParameter` never lets user-controllable text become part of the SQL
-grammar; it's always treated as a value, no matter what characters it contains.
+They would not share any data, even with an identical connection string. Each
+`":memory:"` SQLite database exists only for the lifetime of the specific connection
+object that created it — the string `"Data Source=:memory:"` isn't an address pointing at
+one shared database, it's an instruction to create a *new, private* one per connection.
+`AdoExerciseRepository` would insert into a database `AdoSessionRepository` can't see at
+all, and neither repository would even find its own table unless `RunSchema()` had been
+run separately against *each* connection. This is exactly why `phase-03`'s `Program.cs`
+opens exactly one connection and passes the same object into both repositories'
+constructors.
 
-### Challenge 2 — what breaks without `using` on the connection
+### Challenge 2 — what a fake `IExerciseRepository` would need to do
 
-Without `using`, the `SqliteConnection` created in `DemoDomainWiring()` is never explicitly
-closed. For this phase's SQLite in-memory database that mostly means the connection (and
-the entire in-memory database behind it) stays alive until the garbage collector eventually
-finalizes it — unpredictable, and wasteful in a long-running process. For a real network
-database (Postgres, from `phase-09` onward), it's worse: an unclosed connection holds a
-server-side connection slot indefinitely. Enough of those and the connection pool exhausts,
-and every *other* part of the app that needs a database connection starts failing — a
-resource leak in one function taking down something unrelated.
+It would need to implement `GetAll()`, `Insert()`, `UpdateCategory()`, and `DeleteById()`
+without touching a real database at all — `GetAll()` could return a hand-built
+`List<Exercise>` held in memory, and `Insert`/`UpdateCategory`/`DeleteById` could simply
+record that they were called (or mutate that in-memory list) so a test can assert on what
+`DomainWiringDemo` did, without SQLite, a connection, or a schema anywhere in the test.
+That's the entire payoff of depending on the interface: `DomainWiringDemo` has no way to
+tell the difference between the real `AdoExerciseRepository` and a fake standing in for it.
 
-### Challenge 4 — where database logic and application logic were tangled
+### Challenge 4 — is the duplicated `AddParameter` worth fixing now
 
-In `phase-02`'s `Program.cs`, `DemoDomainWiring()` built the exercise catalogue, opened a
-`SqliteConnection`, ran `schema.sql`, called `InsertExercises()` and `SelectAllExercises()`
-— then, in the very same function, went straight on to build `Session`, `TrainingWeek`, and
-`UserProfile` objects that have nothing to do with a database at all. The concrete problem
-isn't "it's messy" — it's that there was no way to test the domain-wiring logic without
-also standing up a real SQLite connection, and no way to test the SQL logic without also
-constructing the entire in-memory demo around it. Two concerns with no reason to depend on
-each other were forced to live in the same function.
+Not urgently, and not yet. Five duplicated lines between two classes is a long way from a
+maintenance problem — nobody hunting for a bug is going to get lost in it. Removing it
+cleanly needs somewhere shared for both `AdoExerciseRepository` and `AdoSessionRepository`
+to inherit from or delegate to, and introducing that shared home for the sake of one
+five-line helper would be exactly the "reaching for structure this phase hasn't earned"
+mistake this repo keeps warning against. `phase-06`'s generic repository base is where a
+shared home for this kind of thing actually gets earned, once there's a real base class to
+put it on.
 
-### Thought piece — renaming the `exercise` table
+### Thought piece — ten repositories, ten `new` calls
 
-`phase-02`'s Challenge 5 already made you count the touch points for renaming a *column* —
-four places, in one file. Renaming the table itself would have hit the same four places
-plus `schema.sql`'s `CREATE TABLE` line. This branch's repository pattern doesn't reduce
-that count for `AdoExerciseRepository` itself — the SQL still names the table five times
-internally. What it *does* do is guarantee those touch points live in exactly one file
-(`AdoExerciseRepository.cs`) instead of being scattered through `Program.cs` alongside
-unrelated code. A rename is still manual, but now it's a search within one class, not a
-hunt across a whole file that also does other things.
+This entire branch is the answer: the container replaces the `new Ado...Repository(...)`
+calls with one `AddScoped<TInterface, TImpl>()` line per entity, and constructor
+injection resolves the object graph automatically from there. See
+[Why we made this decision](#-why-we-made-this-decision) below.
 
-### Thought piece — what part of the pattern could be written once and reused
+### Thought piece — how far manual wiring scales
 
-`RunSchema()`, `AddParameter()`, and the connection-lifecycle `using` pattern were all
-identical regardless of which entity they served. This branch reuses that insight
-narrowly — a private `MapRow()` per repository, written once and called by every query in
-that class — without yet generalizing further. Whether `AddParameter()` and the CRUD shape
-itself can be shared *across* repositories, not just within one, is exactly what
-`phase-06`'s generic repository base takes on.
+Badly, and predictably — this is the general form of the previous thought piece.
+Every dependency a class needs, and every dependency *that* dependency needs, has to be
+constructed in the right order, by hand, in one growing block. A container doesn't just
+save keystrokes here; it resolves the entire dependency graph — however deep — from a
+handful of registration lines, in the correct order, automatically. That's the concrete
+capability this branch adds, demonstrated by `DomainWiringDemo` itself: it depends on two
+repositories, each of which depends on a shared connection, and none of that chain is
+constructed by hand anywhere in `Program.cs` anymore.
 
 ---
 
 ## 💡 Why we made this decision
 
-**Program to an interface, not an implementation.** `IExerciseRepository` and
-`ISessionRepository` declare *what* the application layer needs — get everything, insert
-one, update a category — without saying anything about *how*. `AdoExerciseRepository` and
-`AdoSessionRepository` are the only two classes in the whole codebase that know SQL exists.
-Everything else — `DomainWiringDemo`, and every future controller or service — depends on
-the interface, never the ADO.NET class directly. That's the entire trade this phase makes:
-one more file per entity, in exchange for a single, named seam where the data-access
-strategy could change without anything above it noticing.
+**This is plumbing. The container is automating tedious repetition.** Without it, every new
+repository means one more `new Ado...Repository(connection)` line in `Program.cs`, and
+every new class that needs a repository means updating that class's constructor call at the
+one place it's constructed. `builder.Services.AddScoped<IExerciseRepository,
+AdoExerciseRepository>()` replaces all of that with a single declaration: "whenever
+something asks for `IExerciseRepository`, give it an `AdoExerciseRepository`, and give it a
+fresh one per scope." The container reads constructor signatures and resolves the whole
+graph — repository, connection, and anything that depends on the repository — without
+`Program.cs` naming a single concrete type by hand.
 
-**This is plumbing. The pattern is automating tedious repetition.** Without it, every
-caller that needs the exercise catalogue would need to know how to open a `SqliteConnection`,
-build a `SELECT`, and map a `DbDataReader` row — the exact code `phase-02` wrote directly in
-`Program.cs`. `IExerciseRepository.GetAll()` is what that caller gets to write instead: one
-line, no SQL in sight. Make sure you know what it's doing — read
-[`AdoExerciseRepository.cs`](Tractus/Persistence/AdoExerciseRepository.cs) — before you let
-a repository do it for you every day for the rest of this repo.
+**Choosing a lifetime is not automatic — you have to know what each one means.**
+`AddScoped` creates one instance per scope (in a web request, that's one instance per
+request) and reuses it for every dependency resolved within that scope. `AddSingleton`
+creates exactly one instance for the whole application's lifetime. `AddTransient` creates a
+new instance every single time one is requested. `IExerciseRepository` and
+`ISessionRepository` are registered `AddScoped` — the idiomatic lifetime for a repository,
+matching "one unit of work per request" once real HTTP requests exist from `phase-08`
+onward. The shared `DbConnection` is registered `AddSingleton` instead — worth its own
+callout, since it's a deliberate exception to the pattern above, not the norm:
 
-**Manual dependency injection, on purpose.** `DomainWiringDemo`'s constructor takes
-`IExerciseRepository` and `ISessionRepository` as parameters — nobody hands it a connection
-string or builds a repository for it. `Program.cs` constructs the concrete `Ado*`
-repositories once, then passes them in by hand. This is dependency injection in its most
-literal form: a dependency, injected, via a constructor. `phase-04` automates the "by hand"
-part with a container. It doesn't change *what* is happening here, only *who* does the
-wiring.
+> **A note on the `DbConnection` lifetime.** This app has exactly one SQLite `:memory:`
+> connection for its entire process lifetime, because (per `phase-02`'s README) that
+> database only exists for as long as the connection that created it stays open. Registering
+> it `AddSingleton` is what keeps it alive. This is **not** the pattern to copy into a real
+> multi-request application — sharing one mutable connection object across concurrent
+> requests is a genuine concurrency bug, not a shortcut. A real app registers something that
+> hands out a fresh connection per scope (or, from `phase-05` onward, lets EF Core's
+> `DbContext` — itself registered scoped — manage connections for you). Treat the singleton
+> connection here as a console-demo simplification specific to this phase's SQLite setup,
+> not general advice.
+
+**Explicit registration, implicit resolution — .NET's version of "no magic," not less
+magic than Spring's.** If you've worked through the Java branch of this repo, Spring's
+`@Repository` + `@Autowired` relies on classpath scanning: Spring finds annotated classes at
+startup with no registration line anywhere. ASP.NET Core's container does the opposite —
+it scans nothing by default. Every service, including `AdoExerciseRepository`, must be
+named explicitly in `Program.cs`. Once registered, *resolution* is just as automatic as
+Spring's: the container reads a constructor's parameter list and supplies matching
+registered services without you writing a single `new`. Neither framework is "less
+magic" — Spring hides the registration step, ASP.NET Core hides the resolution step. A
+student coming from the Java branch will look for something like `[Repository]` on
+`AdoExerciseRepository` and not find one — that's not a missing feature, it's the other
+half of the same trade-off, spent differently.
+
+**No `CommandLineRunner`-equivalent needed, and that's a genuine simplification.** Java's
+`main()` predates Spring's container being ready, which is why the Java repo needs a
+`CommandLineRunner`/`TractusConsole` split — a place to run startup code *after* Spring has
+finished wiring everything. ASP.NET Core's minimal hosting model doesn't have that timing
+gap: `Program.cs` runs top-to-bottom, and by the time `builder.Build()` returns, the
+container is fully ready. There's nothing to split.
 
 ```mermaid
-flowchart LR
-    Program["Program.cs"] -->|constructs, passes in| Demo["DomainWiringDemo"]
-    Demo -->|depends on interface only| IEx["IExerciseRepository"]
-    Demo -->|depends on interface only| ISe["ISessionRepository"]
-    IEx -.implemented by.-> AdoEx["AdoExerciseRepository"]
-    ISe -.implemented by.-> AdoSe["AdoSessionRepository"]
-    AdoEx -->|ADO.NET| DB[(SQLite in-memory)]
-    AdoSe -->|ADO.NET| DB
+flowchart TB
+    subgraph Registration["Program.cs — registration"]
+        R1["AddSingleton&lt;DbConnection&gt;"]
+        R2["AddScoped&lt;IExerciseRepository, AdoExerciseRepository&gt;"]
+        R3["AddScoped&lt;ISessionRepository, AdoSessionRepository&gt;"]
+        R4["AddScoped&lt;DomainWiringDemo&gt;"]
+    end
+    subgraph Resolution["Container — resolution, at GetRequiredService time"]
+        C["Container reads DomainWiringDemo's constructor"] --> RE["Resolves IExerciseRepository and ISessionRepository"]
+        RE --> RC["Resolves DbConnection for each"]
+        RC --> Built["Fully-constructed DomainWiringDemo, ready to run"]
+    end
+    Registration -.declares what's available.-> Resolution
 ```
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- Add [`Tractus/Persistence/IExerciseRepository.cs`](Tractus/Persistence/IExerciseRepository.cs)
-  and [`ISessionRepository.cs`](Tractus/Persistence/ISessionRepository.cs) — the data-access
-  contracts, with no ADO.NET types anywhere in either interface.
-- Add [`AdoExerciseRepository.cs`](Tractus/Persistence/AdoExerciseRepository.cs) and
-  [`AdoSessionRepository.cs`](Tractus/Persistence/AdoSessionRepository.cs) — the ADO.NET
-  implementations, each with its own private `MapRow(DbDataReader)` method written once and
-  called by every query in that class.
-- Extend `schema.sql` with a `session` table (`id`, `date` only — `SessionEntry` stays
-  in-memory; see "What to notice in the code" for why this isn't a gap).
-- Add [`DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs) — a class whose constructor takes
-  `IExerciseRepository` and `ISessionRepository`, demonstrating manual dependency injection.
-  All the domain-wiring logic from `phase-01`/`phase-02` moves here from `Program.cs`.
-- Reduce `Program.cs` to: open a connection, run the schema, construct the two `Ado*`
-  repositories, construct `DomainWiringDemo` with them, and call `Run()`. No SQL, no
-  `DbCommand`, no `DbDataReader` — all of that now lives behind the interfaces.
+- Register the shared `DbConnection` as `AddSingleton` in `Program.cs`, with the schema
+  applied inside its factory — the one intentional exception to "repositories are scoped,"
+  explained above.
+- Register `IExerciseRepository` → `AdoExerciseRepository` and `ISessionRepository` →
+  `AdoSessionRepository`, both `AddScoped`.
+- Register `DomainWiringDemo` itself as `AddScoped`, so the container — not `Program.cs` —
+  constructs it and resolves both of its repository dependencies automatically.
+- Replace `Program.cs`'s manual `new AdoExerciseRepository(connection)` /
+  `new AdoSessionRepository(connection)` / `new DomainWiringDemo(...)` calls with a single
+  `app.Services.GetRequiredService<DomainWiringDemo>()` call inside a scope.
+- Change nothing about the SQL, the repositories' internals, or `DomainWiringDemo`'s own
+  logic — this phase is entirely about who constructs the objects, not what they do.
 
 ---
 
 ## 🏆 The abstraction we earned
 
-> All SQL for a given entity now lives in exactly one class. A schema change — a renamed
-> column, a new query — touches one file, not a function that also builds unrelated domain
-> objects. `DomainWiringDemo` could be tested today with a hand-written fake
-> `IExerciseRepository` that never touches a real database, something that was flatly
-> impossible when the SQL lived directly inside the function under test. The cost is real —
-> two more files per entity than `phase-02` needed — and that cost compounds as more
-> entities are added. Whether the compounding cost is itself a problem worth solving is
-> exactly what `phase-06` picks up.
+> The composition root in `Program.cs` no longer grows linearly with the number of
+> repositories — adding a third entity means one more `AddScoped<TInterface, TImpl>()` line,
+> not a new `new` call threaded through every constructor that needs it. Object lifetime is
+> managed consistently and by declaration, not by convention someone has to remember. The
+> cost is the one this phase's README keeps returning to: the object graph no longer exists
+> as code you can read top-to-bottom in `Program.cs` — you have to know the container's
+> registrations to know what gets built, and in what order. That's a real trade, not a
+> free upgrade.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Explain** the repository pattern and the specific problem it solves — untestable,
-  unreusable data-access code tangled with application logic.
-- **Discuss** what it means to program to an interface rather than an implementation, using
-  `DomainWiringDemo`'s dependency on `IExerciseRepository` (never `AdoExerciseRepository`
-  directly) as the concrete example.
+- **Recall** what dependency injection is and name the problem it solves — a class
+  receiving what it needs from the outside, instead of constructing or looking up its own
+  dependencies, so it can be tested and reconfigured without being rewritten.
+- **Explain** what the ASP.NET Core service container is and how it manages object
+  lifetime — `AddScoped`, `AddSingleton`, and `AddTransient` are three different answers to
+  "how long does this instance live, and who shares it?"
+- **Contrast** explicit service registration (ASP.NET Core) with classpath
+  component-scanning (Spring) — see "Why we made this decision" above for the full
+  argument.
 
 ### Apply
-- **Construct** a repository interface defining the data-access contract for an entity —
-  `IExerciseRepository` and `ISessionRepository`.
-- **Implement** each interface with an ADO.NET-backed class, moving all SQL out of the
-  application layer — `AdoExerciseRepository` and `AdoSessionRepository`.
-- **Demonstrate** manual dependency injection by passing a repository instance via a
-  constructor — `DomainWiringDemo(IExerciseRepository, ISessionRepository)`.
+- **Register** services with the built-in DI container using the correct lifetime —
+  `AddScoped` for the two repositories, contrasted with the deliberate `AddSingleton`
+  exception for the shared `DbConnection`.
+- **Demonstrate** constructor injection resolved automatically by the container —
+  `DomainWiringDemo`'s two-repository constructor is never called with `new` anywhere in
+  this codebase anymore.
 
 ### Analyze
-- **Compare** `Program.cs` before this branch (SQL and domain logic in one function) and
-  after (a five-line composition root with no SQL at all).
-- **Assess** the trade-off this phase makes: more files and more structure, in exchange for
-  a single point of change per entity — and how that trade compounds as entity count grows.
-
-### Evaluate
-- **Justify** when the repository pattern is worth its added complexity, and when it would
-  be over-engineering — think about the smallest app you'd still reach for it in, and the
-  smallest one where you wouldn't.
-- **Critique** `phase-02`'s `Program.cs` by pointing to the specific lines where a single
-  function had more than one reason to change — the textbook definition of a single
-  responsibility principle violation.
+- **Contrast** the manual dependency injection from `phase-03` (repositories constructed
+  and passed by hand) with this branch's container-resolved version — what changed, and
+  what stayed exactly the same underneath.
+- **Identify** which parts of the codebase the container now manages (object construction,
+  lifetime) and which remain entirely the developer's concern (what each class actually
+  does once constructed).
 
 ---
 
@@ -230,47 +255,27 @@ flowchart LR
 
 | Concept | Plain English |
 |---|---|
-| **Repository pattern** | An interface that describes the data operations an entity supports, with a separate class doing the actual work behind it. Callers depend on the interface. |
-| **Program to an interface** | Depending on `IExerciseRepository`, never `AdoExerciseRepository`, anywhere outside the one line that constructs it. The dependency is the contract, not the implementation. |
-| **Manual dependency injection** | Passing an already-constructed dependency into a class through its constructor, instead of the class building or looking up that dependency itself. |
-| **Composition root** | The one place — here, `Program.cs` — where concrete implementations get constructed and wired together. Everything else in the app only ever sees interfaces. |
+| **Service container** | The built-in object that knows how to construct registered services and inject their dependencies automatically. |
+| **`AddScoped`** | Registers a service with one instance per scope (one HTTP request, once controllers exist) — shared within that scope, not across scopes. |
+| **`AddSingleton`** | Registers a service with exactly one instance for the whole application's lifetime. |
+| **`AddTransient`** | Registers a service that gets a brand-new instance every time one is resolved, even within the same scope. |
+| **Constructor injection** | A class declares what it needs as constructor parameters; the container supplies matching registered instances automatically when it constructs that class. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Persistence/IExerciseRepository.cs`](Tractus/Persistence/IExerciseRepository.cs) and [`ISessionRepository.cs`](Tractus/Persistence/ISessionRepository.cs)**
-Neither interface mentions `DbConnection`, `DbCommand`, or SQL anywhere. That's the whole
-point — a caller reading these two files learns exactly what operations exist and nothing
-about how they're carried out.
-
-**[`Tractus/Persistence/AdoExerciseRepository.cs`](Tractus/Persistence/AdoExerciseRepository.cs)**
-This is `phase-02`'s `InsertExercises()`, `SelectAllExercises()`, `MapRowToExercise()`, and
-`UpdateExerciseCategory()` moved here almost unchanged, now as methods on a class holding a
-`DbConnection` field set once in the constructor. `MapRow()` is private — nothing outside
-this class needs to know a `DbDataReader` exists.
-
-**[`Tractus/Persistence/AdoSessionRepository.cs`](Tractus/Persistence/AdoSessionRepository.cs)**
-Only persists `Session.Id` and `Session.Date` — `SessionEntry` objects stay entirely
-in-memory. This isn't an oversight: adding full entry persistence here would mean designing
-a foreign-key relationship and a second `MapRow()` shape before you've even seen the
-repository pattern applied once. `GetAll()` reconstructs each `Session` with an *empty*
-entries list — a real gap, called out on purpose, not hidden.
-
-**[`Tractus/DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs)**
-Everything `phase-02`'s `DemoDomainWiring()` did, minus every line of SQL. Its constructor
-signature — `DomainWiringDemo(IExerciseRepository exerciseRepository, ISessionRepository
-sessionRepository)` — is the "manual dependency injection" code goal made literal.
-
 **[`Tractus/Program.cs`](Tractus/Program.cs)**
-Compare this file's length to `phase-02`'s version. It now does exactly five things: open a
-connection, run the schema, construct the two `Ado*` repositories, construct
-`DomainWiringDemo`, and run it. This file is what a *composition root* looks like — the one
-place concrete types get named at all.
+Compare this to `phase-03`'s version. The `RunSchema()` call and the two `new Ado...` calls
+are gone, replaced by four `builder.Services.Add...` lines and a single
+`GetRequiredService<DomainWiringDemo>()` call. Nothing here says `AdoExerciseRepository`
+except the registration line itself — every other line only ever names an interface or
+`DomainWiringDemo`.
 
-**[`Tractus/schema.sql`](Tractus/schema.sql)**
-Gains a `session` table — `id` and `date` only, matching `AdoSessionRepository`'s narrower
-scope described above.
+**[`Tractus/DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs), [`AdoExerciseRepository.cs`](Tractus/Persistence/AdoExerciseRepository.cs), [`AdoSessionRepository.cs`](Tractus/Persistence/AdoSessionRepository.cs)**
+Not one line changed inside any of these three classes. That's the entire point of this
+phase — dependency injection, manual or automated, doesn't change what a class does; it only
+changes who's responsible for constructing it and handing it its dependencies.
 
 ---
 
@@ -281,78 +286,66 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-You'll see the same exercise-catalogue and session-wiring output as `phase-02`, plus a new
-block proving the session headers round-tripped through their own table — `Id` and `Date`
-only, with an empty entries count, confirming `AdoSessionRepository`'s scope is exactly what
-this README says it is, not silently more:
-
-```
-Tractus.NET — phase-03 domain wiring demo (via repositories, no SQL in this file)
-Exercise catalogue:
-  Exercise{Id=..., Name='Half Kneel Press', Category='Vertical Push', ...}
-  ...
-
-Session [2026-08-09]
-  ...
-TrainingWeek summary: 2 sessions, 6 total entries
-UserProfile{DisplayName='Dean', User=dean, Sessions=2}
-
-Session headers round-tripped through AdoSessionRepository (entries not persisted yet):
-  Session ... [2026-08-09] — 0 entries (not stored)
-  Session ... [2026-08-11] — 0 entries (not stored)
-```
+The console output is identical to `phase-03`'s — same catalogue, same sessions, same
+session-header round-trip. Nothing about *what* runs has changed; only *how it got
+constructed* changed, and that difference isn't visible in the output at all — it's only
+visible in `Program.cs`.
 
 ```
 dotnet test
 ```
 
-Still no external services required — SQLite in-memory needs no setup.
+Still no external services required.
 
 ---
 
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-`AdoExerciseRepository` and `AdoSessionRepository` each hold their own `DbConnection` field,
-set once in their constructor. What would go wrong if two repository instances were
-constructed with two *different* `SqliteConnection` objects, both pointed at
-`"Data Source=:memory:"`, in the same run of this program?
+`DomainWiringDemo` is registered `AddScoped`. If it were registered `AddTransient` instead,
+what would actually change about this specific program's behavior, given that
+`Program.cs` only ever resolves it once, from one scope? Is there a lifetime here where the
+difference would matter, even though this program can't show it?
 
 **Challenge 2 — Analytical**
-`DomainWiringDemo` depends on `IExerciseRepository`, not `AdoExerciseRepository`. Suppose you
-wanted to write a test for `DomainWiringDemo` that never touches a real database. Describe,
-in words, what a fake `IExerciseRepository` for that test would need to do — you don't need
-to write the C#.
+The `DbConnection` singleton's factory calls `RunSchema()` inside it, so the schema only
+runs once, the first time the container needs to construct that singleton. If
+`DbConnection` were registered `AddScoped` instead, what would happen the *second* time
+something resolved it, and why?
 
 **Challenge 3 — Additive**
-Add a `DeleteById(Guid id)` method to `IExerciseRepository`, implement it in
-`AdoExerciseRepository` with a parameterized `DELETE`, and call it once in
-`DomainWiringDemo` to remove one exercise from the catalogue before it's printed.
+Add a small `ICatalogueSummary` interface with one method, `Describe()`, returning a string
+summary of the exercise catalogue's size and categories. Implement it as a class that takes
+`IExerciseRepository` via constructor injection, register it `AddScoped`, resolve it
+alongside `DomainWiringDemo` in `Program.cs`, and print its `Describe()` output.
 
 **Challenge 4 — Analytical**
-`AdoExerciseRepository` and `AdoSessionRepository` each have their own private
-`AddParameter()` helper — the exact same five lines, copy-pasted between the two classes.
-Is this duplication a problem worth fixing right now, in this phase? What would you need in
-order to remove it cleanly, and why doesn't this phase have that yet?
+Every registration in `Program.cs` names an interface and an implementation —
+`AddScoped<IExerciseRepository, AdoExerciseRepository>()`. What would happen if you
+registered `AddScoped<AdoExerciseRepository>()` instead (the concrete type, no interface),
+and `DomainWiringDemo`'s constructor still asked for `IExerciseRepository`? Would the app
+even build? Would it run?
 
 **Challenge 5 — Additive (stretch)**
-Add a `Count()` method to `ISessionRepository`/`AdoSessionRepository` that returns how many
-session rows exist in the table via `SELECT COUNT(*)`, without fetching or mapping any rows
-at all. Call it from `DomainWiringDemo` and print the result.
+`Program.cs` currently creates one `IServiceScope` and resolves `DomainWiringDemo` from it
+once. Create a second scope, resolve `IExerciseRepository` from *that* scope, and call
+`GetAll()` on it. Confirm in the output that it sees the same rows the first scope's
+repository saw — then explain in a code comment why that's true even though the two
+repository instances are different objects (scoped, not singleton).
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. With ten entities, `Program.cs`'s composition root grows to ten `new Ado...Repository(...)`
-   calls and ten interface variables, all wired by hand. What would you want a framework to
-   do here instead?
-2. `AdoExerciseRepository` and `AdoSessionRepository` are each constructed with a
-   `DbConnection` passed in by hand, in `Program.cs`. If a class needed both repositories
-   *and* a third dependency, and that third dependency itself needed a fourth — how far does
-   "wire it by hand" scale before it becomes its own maintenance problem?
+1. We still write every SQL query and every `DbDataReader` mapping by hand inside
+   `AdoExerciseRepository` and `AdoSessionRepository`. What would an ORM take off our hands
+   that the container we just added can't?
+2. The container now manages *who constructs what, and how long they live*. It has no idea
+   what a `SELECT` statement is, or that `movement_category` is a column name. What kind of
+   tool would need to know about the database schema itself, the way the container knows
+   about constructors?
 
 ---
 
-*Previous branch: `phase-02_persistence_ado-raw-sql`*
-*Next branch: `phase-04_persistence_di-container-registration`*
+*Previous branch: `phase-03_persistence_repo-pattern-ado`*
+*Next branch: `phase-05_orm_efcore-entities-dbcontext`*
