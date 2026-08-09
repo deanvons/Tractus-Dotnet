@@ -1,3 +1,5 @@
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Tractus.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -12,18 +14,16 @@ app.UseHttpsRedirection();
 
 app.MapControllers();
 
-/* NOTE: this is still a scaffold — no persistence, no controllers wired to the domain
- * yet. What follows is phase-01's "Demonstrate object relationships by wiring domain
- * classes together" code goal, made concrete: build an Exercise catalogue, log a Session
- * against it, group the session into a TrainingWeek, and attach it to a UserProfile —
- * entirely in memory. Every object below disappears the moment the app stops running;
- * phase-02 is where that stops being true. */
+/* NOTE: this is still a scaffold — no controllers wired to the domain yet. What follows
+ * is phase-01's domain-wiring demo, now backed by phase-02's persistence for the
+ * Exercise catalogue specifically. Session, SessionEntry, TrainingWeek, User, and
+ * UserProfile are still entirely in-memory — see the phase README's "A note on scope". */
 DemoDomainWiring();
 app.Run();
 
 static void DemoDomainWiring()
 {
-    var catalogue = new List<Exercise>
+    var seedCatalogue = new List<Exercise>
     {
         new(Guid.NewGuid(), "Half Kneel Press", "Vertical Push", "Press", "Shoulders"),
         new(Guid.NewGuid(), "Trap Bar Deadlift", "Hinge Power", "Hinge", "Posterior Chain"),
@@ -35,6 +35,33 @@ static void DemoDomainWiring()
         new(Guid.NewGuid(), "Pallof Press", "Anti-Rotation / SI", "Anti-Rotation", "Core"),
         new(Guid.NewGuid(), "Goblet Squat", "Bilateral Lower Body", "Squat", "Quadriceps"),
     };
+
+    /* NOTE: the exercise catalogue used below doesn't come straight from the in-memory
+     * list above anymore — it's seeded into SQLite, then read back out through
+     * SelectAllExercises(), so every Exercise object the rest of this demo touches has
+     * genuinely round-tripped through a database. A single connection is kept open for
+     * the whole sequence — SQLite's ":memory:" database only exists for the lifetime of
+     * the connection that created it, so closing it early would delete everything we
+     * just inserted before we could read it back. */
+    List<Exercise> catalogue;
+    try
+    {
+        using DbConnection connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+
+        RunSchema(connection);
+        InsertExercises(connection, seedCatalogue);
+        catalogue = SelectAllExercises(connection);
+    }
+    catch (DbException ex)
+    {
+        // NOTE: this is the "handle database exceptions" code goal made visible.
+        // Nothing in this phase's happy path actually triggers it — SQLite in-memory
+        // rarely fails — but the pattern matters more once phase-09 swaps in Postgres,
+        // a real network service that genuinely can be unreachable.
+        Console.WriteLine($"Database error while seeding the exercise catalogue: {ex.Message}");
+        throw;
+    }
 
     var session = new Session(Guid.NewGuid(), DateOnly.FromDateTime(DateTime.Today));
 
@@ -88,7 +115,7 @@ static void DemoDomainWiring()
     profile.AddSession(session);
     profile.AddSession(session2);
 
-    Console.WriteLine("Tractus.NET — phase-01 domain wiring demo");
+    Console.WriteLine("Tractus.NET — phase-02 domain wiring demo (Exercise catalogue round-tripped through SQLite)");
     Console.WriteLine("Exercise catalogue:");
     foreach (var exercise in catalogue)
     {
@@ -105,4 +132,80 @@ static void DemoDomainWiring()
     Console.WriteLine($"TrainingWeek summary: {trainingWeek.Sessions.Count} sessions, {totalEntries} total entries");
 
     Console.WriteLine(profile);
+}
+
+// NOTE: every function below is deliberately still sitting in Program.cs, next to the
+// domain-wiring demo it supports. There's no repository, no separation between database
+// logic and application logic anywhere in this file — that's phase-03's problem.
+
+static void RunSchema(DbConnection connection)
+{
+    var schemaPath = Path.Combine(AppContext.BaseDirectory, "schema.sql");
+    var schemaSql = File.ReadAllText(schemaPath);
+
+    using DbCommand command = connection.CreateCommand();
+    command.CommandText = schemaSql;
+    command.ExecuteNonQuery();
+}
+
+static void InsertExercises(DbConnection connection, IEnumerable<Exercise> exercises)
+{
+    foreach (var exercise in exercises)
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO exercise (id, name, category, movement_pattern, primary_muscle)
+            VALUES (@id, @name, @category, @movement_pattern, @primary_muscle);
+            """;
+
+        // NOTE: every value is bound through a parameter — @id, @name, and so on — not
+        // concatenated into CommandText. See the phase README's "Why we made this
+        // decision" for why that distinction matters.
+        AddParameter(command, "@id", exercise.Id.ToString());
+        AddParameter(command, "@name", exercise.Name);
+        AddParameter(command, "@category", exercise.Category);
+        AddParameter(command, "@movement_pattern", exercise.MovementPattern);
+        AddParameter(command, "@primary_muscle", exercise.PrimaryMuscle);
+
+        command.ExecuteNonQuery();
+    }
+}
+
+static List<Exercise> SelectAllExercises(DbConnection connection)
+{
+    using DbCommand command = connection.CreateCommand();
+    command.CommandText = "SELECT id, name, category, movement_pattern, primary_muscle FROM exercise;";
+
+    var results = new List<Exercise>();
+
+    using DbDataReader reader = command.ExecuteReader();
+    while (reader.Read())
+    {
+        results.Add(MapRowToExercise(reader));
+    }
+
+    return results;
+}
+
+/* Maps a single DbDataReader row back into an Exercise, column by column, entirely by
+ * hand. There's no framework translating column names to constructor arguments here —
+ * every column is read by name and passed to Exercise's constructor explicitly.
+ * phase-05 replaces this entire function with a single EF Core LINQ query. */
+static Exercise MapRowToExercise(DbDataReader reader)
+{
+    var id = Guid.Parse(reader.GetString(reader.GetOrdinal("id")));
+    var name = reader.GetString(reader.GetOrdinal("name"));
+    var category = reader.GetString(reader.GetOrdinal("category"));
+    var movementPattern = reader.GetString(reader.GetOrdinal("movement_pattern"));
+    var primaryMuscle = reader.GetString(reader.GetOrdinal("primary_muscle"));
+
+    return new Exercise(id, name, category, movementPattern, primaryMuscle);
+}
+
+static void AddParameter(DbCommand command, string name, string value)
+{
+    var parameter = command.CreateParameter();
+    parameter.ParameterName = name;
+    parameter.Value = value;
+    command.Parameters.Add(parameter);
 }
