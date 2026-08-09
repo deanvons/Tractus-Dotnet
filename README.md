@@ -287,9 +287,11 @@ dotnet run --project Tractus
 ```
 
 The console output is identical to `phase-03`'s — same catalogue, same sessions, same
-session-header round-trip. Nothing about *what* runs has changed; only *how it got
-constructed* changed, and that difference isn't visible in the output at all — it's only
-visible in `Program.cs`.
+session-header round-trip, right down to the `TrainingWeek summary` and `COUNT(*)` lines.
+Nothing about *what* runs has changed; only *how it got constructed* changed, and that
+difference isn't visible in the output at all — it's only visible in `Program.cs`. If you
+diff this phase's console output against `phase-03`'s and see any difference at all beyond
+the randomly-generated `Guid`s, something's wrong.
 
 ```
 dotnet test
