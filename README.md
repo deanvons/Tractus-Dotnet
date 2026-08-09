@@ -267,9 +267,30 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-You should see the ASP.NET Core host start up, followed by the console output from the
-domain-wiring demonstration in `Program.cs` — a catalogue of exercises, a logged session,
-and a training week, all printed via each class's `ToString()` override.
+You should see the console output from the domain-wiring demonstration in `Program.cs` —
+a catalogue of exercises, a logged session, and a training week, all printed via each
+class's `ToString()` override — followed by the ASP.NET Core host starting up. It looks
+like this:
+
+```
+Tractus.NET — phase-01 domain wiring demo
+Exercise catalogue:
+  Exercise{Id=..., Name='Half Kneel Press', Category='Vertical Push', ...}
+  Exercise{Id=..., Name='Trap Bar Deadlift', Category='Hinge Power', ...}
+  Exercise{Id=..., Name='Suitcase Carry', Category='Anti-Rotation / SI', ...}
+
+Session [2026-08-09]
+  [done]     Half Kneel Press        SetRepPerSide   Left       3 sets  8 reps  20 kg
+  [pending]  Trap Bar Deadlift       SetRep          Bilateral  5 sets  3 reps  100 kg
+  [pending]  Suitcase Carry          SetTime         Right      4 sets  0.5 min  20 m  16 kg
+TrainingWeek{WeekNumber=1, StartDate=2026-08-09, Sessions=1}
+UserProfile{DisplayName='Dean', User=dean, Sessions=1}
+info: Microsoft.Hosting.Lifetime[14]
+      Now listening on: http://localhost:5299
+```
+
+There's no controller yet, so the running host doesn't serve anything domain-specific — the
+demo output above is what this phase is actually about. Stop the process with Ctrl+C.
 
 To run the test suite:
 
