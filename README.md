@@ -1,20 +1,23 @@
 # Tractus.NET
 
-> **Phase 01 — Plain C# Domain Model** | Tractus.NET · Web Dev Bootcamp
+> **Phase 02 — ADO.NET and Raw SQL** | Tractus.NET · Web Dev Bootcamp
 
-Introduces the domain model as plain C# classes — no persistence, no framework, nothing but
-the shapes of the things Tractus is actually about.
+Persists the exercise catalogue for the first time — by hand, with no framework help,
+so you feel exactly what a framework will later take off your plate.
 
-No code exists yet on `main`. Persistence, services, and REST endpoints all depend on a
-domain model being in place first, so that's where you start. Getting the domain right
-before touching infrastructure is a deliberate choice — the objects here should make sense
-to a coach or an athlete, not just to you as a developer. If you skipped straight to a
-database table or a controller, you'd be shaping the domain around storage or transport
-concerns before you even know what the domain looks like.
+Every object built in `phase-01` lives only in memory. Restart the app and the entire
+exercise catalogue, every session, everything — gone. This branch fixes that for one table
+(`exercise`) using ADO.NET directly: you open a connection yourself, write the SQL yourself,
+and map every row back into an `Exercise` object yourself. Nothing here is elegant on
+purpose. The point of this phase isn't the code you write — it's the pain you're about to
+feel, because that pain is exactly what `phase-03` through `phase-06` progressively take
+away from you.
 
-> **A note on scope.** This branch is entirely in-memory. Everything you build here
-> disappears the moment the app stops running. That's the point — you'll feel that gap
-> directly in `phase-02`, before anything is done to fix it.
+> **A note on scope.** This phase deliberately persists only `Exercise`. `Session`,
+> `SessionEntry`, `TrainingWeek`, `User`, and `UserProfile` all stay in-memory, same as
+> `phase-01`. Scattering the same hand-written SQL pattern across five more tables wouldn't
+> teach you anything new — it would just be more of the same pain, repeated. One table is
+> enough to feel it.
 
 ---
 
@@ -27,6 +30,7 @@ concerns before you even know what the domain looks like.
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
+- [What this phase revealed](#-what-this-phase-revealed)
 - [Running this branch](#-running-this-branch)
 - [Challenges for students](#-challenges-for-students)
 - [Thought pieces for the next branch](#-thought-pieces-for-the-next-branch)
@@ -38,8 +42,8 @@ concerns before you even know what the domain looks like.
 | Branch | What it introduces | Abstraction level |
 |---|---|---|
 | `main` | Base ASP.NET Core shell, no domain yet | Scaffold only |
-| `📌 phase-01_domain_plain-csharp-classes` | **current phase** — POCOs, object relationships, in-memory only | None |
-| `phase-02_persistence_ado-raw-sql` | ADO.NET, `DbCommand`, `DbDataReader`, SQL by hand | None — the pain is the point |
+| `phase-01_domain_plain-csharp-classes` | POCOs, object relationships, in-memory only | None |
+| `📌 phase-02_persistence_ado-raw-sql` | **current phase** — ADO.NET, `DbCommand`, `DbDataReader`, SQL by hand | None — the pain is the point |
 | `phase-03_persistence_repo-pattern-ado` | Repository pattern, interface + impl, manual DI | Repository pattern |
 | `phase-04_persistence_di-container-registration` | Built-in DI container, `AddScoped`, constructor injection | DI container |
 | `phase-05_orm_efcore-entities-dbcontext` | EF Core entities, `DbContext`, Data Annotations + Fluent API | ORM |
@@ -58,150 +62,141 @@ concerns before you even know what the domain looks like.
 
 ## ✅ Solutions to previous challenges and thought pieces
 
-This is the first phase — there's no previous branch, so there's nothing to resolve here.
-Starting with `phase-02`, this section will walk through the additive challenges solved in
-this branch's `SOLUTION:` commit, plus the analytical challenges and thought pieces answered
-in prose.
+### How challenges work
+
+Additive challenges from `phase-01` are solved in the first commit of this branch — look
+for the `SOLUTION:` commit at the top of this branch's git history.
+
+```bash
+git log --oneline          # find the SOLUTION commit hash
+git show <hash>            # inspect the solution in isolation
+```
+
+### Challenge 1 — the four pillars of OOP in phase-01's domain model
+
+Two of the four pillars show up directly: **encapsulation** — every field in `Tractus/Domain/`
+is `private`/`readonly`, with mutation only possible through a constructor or an explicit
+method like `AddEntry()` — and a light form of **abstraction** — `Session.Entries` exposes
+*what* you can do (read the list) without exposing *how* it's stored (a private, mutable
+`List<T>`). **Inheritance** and **polymorphism** are absent, and that's not a gap — nothing in
+the domain has needed a shared base type or a virtual method yet. Forcing a class hierarchy
+in before anything calls for one would be the "reaching for structure this phase hasn't
+earned" mistake this whole repo is trying to avoid.
+
+### Challenge 2 — what the `IReadOnlyList` wrapper actually prevents
+
+If `Session.Entries` returned the underlying `List<SessionEntry>` directly, any caller
+holding that reference could call `.Add()`, `.Remove()`, or `.Clear()` on it and silently
+change the session's state without ever going through `AddEntry()`. That matters the moment
+`AddEntry()` needs to do more than append — validate an entry, raise an event, whatever a
+later phase adds — because a caller bypassing it would skip that logic entirely, with no
+compiler error to catch the mistake. `IReadOnlyList<T>` doesn't clone the list — it's still
+a live view over the same data — but its type simply has no mutating members, so the
+compiler rules out the bypass instead of a code reviewer having to catch it.
+
+### Challenge 4 — should `TotalVolume` be stored or computed?
+
+Computed, not stored. `SessionEntry.Sets`, `.Reps`, and `.Resistance` are all legitimately
+mutable — correcting a logged value is a normal operation. If a session's total volume were
+a stored field, every one of those corrections would need to remember to keep it in sync,
+and the moment one code path forgets, the domain is silently holding a wrong number with
+nothing flagging it. Computing it on demand from the fields that already exist costs a
+trivial bit of arithmetic and is *always* correct relative to current state. This is the same
+reasoning `phase-08` uses for `SiRisk`: derived values belong in behavior, not storage.
+
+### Thought piece — how do we persist it?
+
+This entire branch is the answer: ADO.NET, directly. See `Program.cs` and `schema.sql`.
+
+### Thought piece — what's the cost of persistence without framework help?
+
+Now visible in the code: you open and close every connection yourself, you write every
+`INSERT`/`SELECT` statement by hand, and you map every `DbDataReader` row back into an
+`Exercise` object field by field, yourself. Nothing here is wrong — it's just entirely
+manual, and it's about to get repetitive the moment you add a second table. That repetition
+is exactly what `phase-03`'s repository pattern exists to contain, and what `phase-05`'s ORM
+eventually removes outright.
 
 ---
 
 ## 💡 Why we made this decision
 
-**The domain comes before the framework.** Every other phase in this repo — persistence,
-dependency injection, an ORM, a REST API, security — is infrastructure wrapped around this
-domain model. None of that infrastructure gets to decide what an `Exercise` or a `Session`
-*is*. If you let a database schema or a JSON contract shape your classes first, you end up
-with a domain that's really just a description of storage or wire format, and that's a much
-harder thing to reason about, test, or change later. Building the domain first — and
-building it so it reads naturally to someone who trains people, not just someone who writes
-code — is what makes every later phase a matter of adding a layer *around* this model instead
-of reshaping the model itself.
+**Raw ADO.NET first, on purpose.** It would be easy to reach straight for EF Core and skip
+this phase entirely — nothing about the final product needs you to have written a
+`SqliteConnection`/`DbCommand` pair by hand. But if EF Core is the first thing you ever see,
+"`DbContext.Add()` persists an object" is just something you're told, not something you
+understand. This phase exists so that later, when `phase-05` introduces `DbContext`, you
+know *exactly* what it's replacing — a connection, a parameterized command, a manual
+row-to-object mapping — because you wrote all three yourself first.
 
-**Selective mutability is a design decision, not a default.** Every field in this phase is
-either `readonly` or a plain mutable auto-property, and which one it is says something about
-the domain. An `Exercise`'s identity and its catalogue attributes don't change once it
-exists — a fresh entry is created if the underlying movement changes, not a mutation on the
-old one. A `SessionEntry`'s `Done`, `Sets`, and `Reps` *do* change — correcting a logged value
-or marking an entry complete are legitimate operations on an object that already exists. The
-`readonly` keyword doesn't add behavior — it's a compiler-enforced signal to every future
-reader (including you, in three phases) about which fields are safe to assume never change.
+**Parameterized commands, never string concatenation.** Every value in this phase's SQL
+goes in through a `DbParameter` (`@id`, `@name`, `@category`, ...), never through string
+interpolation into the SQL text itself. This isn't a style preference — building
+`$"INSERT INTO exercise VALUES ('{name}', ...)"` from user-controllable input is exactly
+how SQL injection happens. A parameterized command sends the SQL text and the values
+separately; the database driver, not string concatenation, is what puts them together
+safely.
 
-**`readonly` vs Java's `final`.** If you've worked through the Java branch of this repo, this
-is the same intent as `final` — a field can be assigned exactly once, and the compiler
-enforces it. Where C# goes further is `init`-only properties, a middle ground Java doesn't
-have: a property that can be set during object initialization (including via object
-initializer syntax) but never again afterward. This phase doesn't use `init` — it sticks to
-explicit constructors and `readonly` fields throughout, for the same reason it doesn't use
-`record` types (see below): the OOP mechanics should be visible, not automated away by a
-language shortcut.
-
-**Why plain classes, not `record` types.** C# 13 records could express most of this phase's
-immutable classes in a fraction of the code — a positional record with `init` properties
-gives you a constructor, accessors, `ToString()`, and value equality for free. That's exactly
-why this phase doesn't use them. The point of `phase-01` is to see the mechanics of a
-class — fields, an explicit constructor, explicit accessors — before a language feature
-automates them away. Records are worth knowing about (there's a note on this in
-[`Domain/Exercise.cs`](Tractus/Domain/Exercise.cs)), but they're not the teaching form here.
-
-```mermaid
-classDiagram
-    class User {
-        +Guid Id
-        +string Username
-        +string Email
-    }
-    class UserProfile {
-        +Guid Id
-        +string DisplayName
-        +AddSession(Session)
-    }
-    class Session {
-        +Guid Id
-        +DateOnly Date
-        +AddEntry(SessionEntry)
-    }
-    class SessionEntry {
-        +Guid Id
-        +Mode Mode
-        +Laterality Laterality
-        +bool Done
-    }
-    class Exercise {
-        +Guid Id
-        +string Name
-        +string Category
-    }
-    class TrainingWeek {
-        +Guid Id
-        +int WeekNumber
-        +AddSession(Session)
-    }
-
-    User "1" --> "1" UserProfile : owns
-    UserProfile "1" --> "*" Session : logs
-    Session "1" --> "*" SessionEntry : contains
-    SessionEntry "*" --> "1" Exercise : references
-    TrainingWeek "1" --> "*" Session : groups
-```
+**A note on SQLite vs. Java's H2.** If you've worked through the Java branch of this repo,
+it uses H2 as its zero-config dev database — this repo uses SQLite in-memory for the same
+role (see `phase-plan.md`'s "Open questions" section for why). They play the same
+pedagogical part, but they aren't the same engine: SQLite's type affinity is looser than
+H2's, meaning SQLite is more forgiving about what you can shove into a `TEXT` or `INTEGER`
+column than a stricter engine would be. That difference doesn't bite in *this* phase — but
+it's worth knowing about now, because `phase-09`'s move to Postgres (a genuinely strict
+engine) may surface a validation gap here that a stricter dev database would have caught
+earlier. See [What this phase revealed](#-what-this-phase-revealed) below.
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- Add six plain C# domain classes under [`Tractus/Domain/`](Tractus/Domain/): `Exercise`,
-  `SessionEntry`, `Session`, `TrainingWeek`, `User`, `UserProfile`.
-- Add two enums, `Mode` and `Laterality`, to constrain `SessionEntry`'s closed-value fields
-  instead of leaving them as free-text strings.
-- Use `readonly` fields for data that has no legitimate reason to change after construction,
-  and plain mutable auto-properties (`Done`, `Sets`, `Reps`, and the other logged
-  measurements) for data that does.
-- Expose `Session.Entries`, `UserProfile.Sessions`, and `TrainingWeek.Sessions` as
-  `IReadOnlyList<T>` backed by a private `List<T>`, so the only way to add to any of them is
-  the owning class's own `Add...()` method.
-- Wire the domain together in [`Program.cs`](Tractus/Program.cs) — build an `Exercise`
-  catalogue, log a `Session` with `SessionEntry` items against it, group the session into a
-  `TrainingWeek`, and attach it to a `UserProfile` — entirely in memory.
-- Add a first pass of unit tests in `Tractus.Tests/Domain/` covering the domain classes'
-  construction and mutation rules.
+- Add [`Tractus/schema.sql`](Tractus/schema.sql) — a hand-written `CREATE TABLE exercise`
+  statement, the only schema this phase needs.
+- Add the `Microsoft.Data.Sqlite` package to `Tractus.csproj` and open a `SqliteConnection`
+  (via the `DbConnection` base type) against an in-memory SQLite database at startup.
+- Run `schema.sql` against that connection with a plain `DbCommand.ExecuteNonQuery()` —
+  no migration tool, just a SQL file executed directly.
+- Seed the exercise catalogue with parameterized `INSERT` statements — one `DbCommand` per
+  row, values bound via `DbParameter`, never string-concatenated into the SQL text.
+- Read the catalogue back with a parameterless `SELECT` and a hand-written
+  `MapRowToExercise(DbDataReader)` function that constructs an `Exercise` from each row.
+- Wrap every connection, command, and reader in a `using` declaration, and catch
+  `DbException` around the whole seed-and-read sequence.
+- Everything above lives directly in [`Program.cs`](Tractus/Program.cs) — no repository, no
+  service, no separation at all yet. That's next phase's problem, not this one's.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Explain** why the domain model is designed before persistence, dependency injection, or
-  any other framework concern — and what would go wrong if `Exercise` were shaped by a
-  database table or a DTO instead.
-- **Describe** how object references express relationships in this codebase — a
-  `SessionEntry` holding an `Exercise` reference, a `Session` holding a list of
-  `SessionEntry` objects, a `UserProfile` holding a list of `Session` objects.
-- **Discuss** why data that only exists in memory — everything in this branch — isn't enough
-  for a real application, and what specifically is missing.
-- **Identify** the difference between a class and an object instance — `Exercise` is the
-  class; each `new Exercise(...)` call in `Program.cs` builds a distinct object from it.
-- **Contrast** C#'s `readonly` with Java's `final` — same intent, same enforcement point
-  (a compile-time check that a field is assigned exactly once), but C# also has `init`-only
-  properties as a middle ground Java doesn't have.
+- **Explain** what ADO.NET is and how it enables an application to talk to a database —
+  `DbConnection`, `DbCommand`, and `DbDataReader` are the three types doing all the work in
+  this phase.
+- **Identify** these three core ADO.NET types by name and role: `DbConnection` (the open
+  channel to the database), `DbCommand` (a SQL statement plus its parameters), and
+  `DbDataReader` (a forward-only cursor over a result set).
+- **Describe** what a parameterized `DbCommand` is and why it's preferred over building SQL
+  through string concatenation.
+- **Discuss** what's actually happening when `Program.cs` calls `connection.Open()` — a real
+  network/file-level connection is established to the SQLite engine before a single query
+  can run.
 
 ### Apply
-- **Construct** a plain C# class modelling a domain entity, with fields, a constructor, and
-  properties — see `Exercise`, `Session`, and the other four classes in `Tractus/Domain/`.
-- **Demonstrate** object relationships by wiring the domain classes together in `Program.cs`
-  — a catalogue of exercises, a session built from entries, a training week grouping
-  sessions, a profile owning both.
-- **Use** `enum` to constrain a field to a closed set of values — `Mode` and `Laterality` on
-  `SessionEntry`, instead of leaving them as arbitrary strings a caller could misspell.
-- **Apply** `readonly` to fields with no legitimate reason to change after construction, and
-  justify, field by field, why each mutable property in this phase is legitimately mutable.
+- **Demonstrate** opening a connection via `DbConnection`/`SqliteConnection` against an
+  in-memory SQLite database.
+- **Construct** and execute parameterized `INSERT` and `SELECT` statements using `DbCommand`.
+- **Map** a `DbDataReader` row back to an `Exercise` object by hand, column by column.
+- **Handle** database exceptions and connection lifecycle correctly using `using` — C#'s
+  deterministic-disposal mechanism, the direct equivalent of Java's try-with-resources.
 
 ### Analyze
-- **Distinguish** between data that belongs on an entity and data that should be derived at
-  runtime — nothing in this phase computes a derived value yet, but `SessionEntry`'s
-  measurement fields (`Sets`, `Reps`, `Resistance`) are exactly the kind of stored data a
-  later phase will derive things *from* (see the thought pieces below).
-- **Examine** the six domain classes and identify which relationships are one-to-many
-  (`Session` → `SessionEntry`, `TrainingWeek` → `Session`, `UserProfile` → `Session`) and
-  which are one-to-one (`User` ↔ `UserProfile`).
+- **Identify** the points in `Program.cs` where database logic (opening connections,
+  building SQL, mapping rows) is tangled directly with application logic (building the
+  in-memory domain wiring demo) — there's no separation between them anywhere in this file.
+- **Examine** what would need to change across this codebase if the `exercise` table, or
+  one of its columns, were renamed — see the thought piece below.
 
 ---
 
@@ -209,54 +204,54 @@ classDiagram
 
 | Concept | Plain English |
 |---|---|
-| **POCO** | A Plain Old CLR Object — just fields, a constructor, and properties. No framework base class, no attributes, no magic. |
-| **Immutability via `readonly`** | Marking a field `readonly` tells the compiler to enforce that it's set exactly once, in the constructor. It's a contract, not just a convention. |
-| **`enum`** | A closed set of named values. Using `Mode.SetRep` instead of the string `"SetRep"` means the compiler — not a runtime typo — catches an invalid value. |
-| **Encapsulated collection** | `Session.Entries` returns `IReadOnlyList<SessionEntry>`, backed by a private mutable `List<SessionEntry>`. Callers can read the list but can't add or remove from it directly — only `Session.AddEntry()` can. |
-| **Composition** | Domain objects hold references to other domain objects (`SessionEntry` holds an `Exercise`) rather than duplicating their data. This is how the relationships in the diagram above are actually expressed in code. |
-| **Value types vs. reference types** | `Guid`, `int`, `double`, `bool`, and `DateOnly` are value types — copied on assignment. `string`, and every custom class in this domain (`Exercise`, `Session`, etc.), are reference types — assignment copies the reference, not the object. Knowing which is which matters the moment you start reasoning about mutation. |
+| **`DbConnection`** | An open channel to the database. Nothing else in ADO.NET works until one of these is open. |
+| **`DbCommand`** | A single SQL statement, plus any parameters it needs, ready to execute against an open connection. |
+| **Parameterized query** | A `DbCommand` whose values are supplied through `DbParameter` objects (`@name`), not by building the SQL string yourself. Prevents SQL injection and lets the driver handle type conversion correctly. |
+| **`DbDataReader`** | A forward-only, read-only cursor over the rows a `SELECT` returned. You read it one row at a time, one column at a time. |
+| **Deterministic disposal (`using`)** | Guarantees a connection, command, or reader is closed and its resources released as soon as the `using` block ends — even if an exception is thrown partway through. The direct C# equivalent of Java's try-with-resources. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Domain/Exercise.cs`](Tractus/Domain/Exercise.cs)**
-Every field is `readonly` and set once, in the constructor. There's no setter anywhere on
-this class — an `Exercise`'s catalogue attributes don't change after it's created. The
-comment block at the top notes what a C# `record` would collapse this into, and why this
-phase doesn't use one.
-
-**[`Tractus/Domain/SessionEntry.cs`](Tractus/Domain/SessionEntry.cs)**
-Contrast this with `Exercise`: `Id`, `Exercise`, `Mode`, and `Laterality` are `readonly` —
-what an entry *is* doesn't change — but `Done`, `Sets`, `Reps`, `Resistance`,
-`ResistanceUnit`, `DistanceM`, and `TimeMin` are plain mutable auto-properties, because
-correcting a logged value or marking an entry complete are legitimate things to do to an
-entry that already exists.
-
-**[`Tractus/Domain/Mode.cs`](Tractus/Domain/Mode.cs) and [`Tractus/Domain/Laterality.cs`](Tractus/Domain/Laterality.cs)**
-Two small enums. Notice what each closes off: `Mode` says a `SessionEntry`'s prescription
-type can only ever be one of four things, and `Laterality` says a movement is bilateral, left,
-or right — nothing else. Neither of these existed as anything but a raw string before this
-phase.
-
-**[`Tractus/Domain/Session.cs`](Tractus/Domain/Session.cs), [`Tractus/Domain/TrainingWeek.cs`](Tractus/Domain/TrainingWeek.cs), [`Tractus/Domain/UserProfile.cs`](Tractus/Domain/UserProfile.cs)**
-All three follow the same shape: a private mutable `List<T>` field, an `Add...()` method as
-the only way to grow it, and a public `IReadOnlyList<T>` property (backed by `.AsReadOnly()`)
-for reading it. This is the C# equivalent of Java wrapping a getter in
-`Collections.unmodifiableList()` — same intent, different mechanism.
+**[`Tractus/schema.sql`](Tractus/schema.sql)**
+The entire schema this phase needs — one table, five columns, no foreign keys yet (there's
+nothing to reference; `Session` and the rest aren't persisted). Read directly from disk at
+startup via `File.ReadAllText` — no migration tool runs it, nothing versions it beyond git
+itself.
 
 **[`Tractus/Program.cs`](Tractus/Program.cs)**
-Below the existing ASP.NET Core host setup (still a scaffold — no controllers exist yet),
-a small block of startup code builds a handful of `Exercise` instances, logs a `Session`
-against them, wires that session into a `TrainingWeek`, and attaches everything to a
-`UserProfile`, then prints the result to the console. This is the "object relationships,
-wired together" code goal made concrete — and it's also the code you'll delete in
-`phase-08` once a real REST API exists to do this instead.
+Everything from `phase-01`'s domain-wiring demo is still here, but the exercise catalogue
+it uses no longer comes straight from an in-memory `List<Exercise>` — it's seeded into
+SQLite, then read back out through `SelectAllExercises()`, so the objects the rest of the
+demo uses have genuinely round-tripped through a database. Look at `RunSchema()`,
+`InsertExercises()`, `SelectAllExercises()`, and `MapRowToExercise()` in particular — every
+one of them is a small, self-contained piece of what an ORM will later do for you in a
+single line. Notice, too, that all four of these functions live in the same file as the
+domain-wiring demo, with nothing keeping database concerns separate from application
+concerns — that's deliberate, and it's exactly what `phase-03` fixes.
 
-**[`Tractus.Tests/Domain/`](Tractus.Tests/Domain/)**
-A first pass of unit tests — construction, the `readonly`/mutable split, and the
-`Add...()`-only mutation rule on the three collection-owning classes. These aren't
-exhaustive; they exist to establish the pattern the rest of the repo's tests will follow.
+**[`Tractus/Tractus.csproj`](Tractus/Tractus.csproj)**
+Two additions: the `Microsoft.Data.Sqlite` package reference, and a `CopyToOutputDirectory`
+setting on `schema.sql` so it's sitting next to the built `.dll` at runtime, where
+`Program.cs` expects to find it. Project file changes like this aren't a learning goal for
+this phase — they're build plumbing — but you'll see this pattern (adding a package,
+copying a non-code file to the output) recur throughout the rest of this repo.
+
+---
+
+## 🔗 What this phase revealed
+
+> **LEARNING MOMENT:** SQLite's type affinity is looser than a strict engine's. SQLite will
+> generally let you store a value in a column whose declared type doesn't match — a `TEXT`
+> column can quietly hold an integer, for instance — where a stricter engine rejects that at
+> insert time. Nothing in this phase's schema or data triggers that behavior (every column
+> here really is `TEXT`, and every value really is a string), but it's worth knowing about
+> now: Java's equivalent phase uses H2, a stricter dev database, so a type mismatch there
+> tends to surface immediately, right where it was introduced. In this repo, the same class
+> of mistake might not surface until `phase-09`'s move to Postgres — a genuinely strict
+> engine — turns a validation gap that SQLite quietly tolerated into a real migration
+> failure, several phases after the mistake was actually made.
 
 ---
 
@@ -267,85 +262,63 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-You should see the console output from the domain-wiring demonstration in `Program.cs` —
-a catalogue of exercises, a logged session, and a training week, all printed via each
-class's `ToString()` override — followed by the ASP.NET Core host starting up. It looks
-like this:
-
-```
-Tractus.NET — phase-01 domain wiring demo
-Exercise catalogue:
-  Exercise{Id=..., Name='Half Kneel Press', Category='Vertical Push', ...}
-  Exercise{Id=..., Name='Trap Bar Deadlift', Category='Hinge Power', ...}
-  Exercise{Id=..., Name='Suitcase Carry', Category='Anti-Rotation / SI', ...}
-
-Session [2026-08-09]
-  [done]     Half Kneel Press        SetRepPerSide   Left       3 sets  8 reps  20 kg
-  [pending]  Trap Bar Deadlift       SetRep          Bilateral  5 sets  3 reps  100 kg
-  [pending]  Suitcase Carry          SetTime         Right      4 sets  0.5 min  20 m  16 kg
-TrainingWeek{WeekNumber=1, StartDate=2026-08-09, Sessions=1}
-UserProfile{DisplayName='Dean', User=dean, Sessions=1}
-info: Microsoft.Hosting.Lifetime[14]
-      Now listening on: http://localhost:5299
-```
-
-There's no controller yet, so the running host doesn't serve anything domain-specific — the
-demo output above is what this phase is actually about. Stop the process with Ctrl+C.
-
-To run the test suite:
+You'll see the exercise catalogue seeded into SQLite and read back out, followed by the same
+session/training-week/profile wiring demo from `phase-01` — except now the `Exercise`
+objects it's built from genuinely passed through a database round-trip first, not just an
+in-memory list.
 
 ```
 dotnet test
 ```
 
-No database, no external services, no environment variables — everything in this phase runs
-entirely in memory.
+No external services are needed — SQLite in-memory requires no setup, no connection string,
+and no running database process. Everything in this phase is self-contained.
 
 ---
 
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-The four pillars of OOP are encapsulation, abstraction, inheritance, and polymorphism. This
-phase's domain model only really demonstrates two of them directly. Which two, and where?
-For the other two, is their absence a gap in this phase, or is it simply too early for them
-to show up naturally?
+`InsertExercises()` builds every `INSERT` with a parameterized `DbCommand`. Rewrite one call
+in your head (don't actually change the code) using string interpolation directly into
+`CommandText` instead — `$"INSERT INTO exercise VALUES ('{exercise.Name}', ...)"`. What
+`Exercise.Name` value, however unrealistic, would break that version or let it do something
+it shouldn't?
 
 **Challenge 2 — Analytical**
-`Session.Entries`, `TrainingWeek.Sessions`, and `UserProfile.Sessions` are all exposed as
-`IReadOnlyList<T>` instead of the underlying `List<T>`. Pick one of them and explain,
-concretely, what a caller could do wrong if the property just returned the mutable `List<T>`
-directly. What does the read-only wrapper actually prevent?
+Every connection, command, and reader in `Program.cs` is opened inside a `using` declaration.
+Pick one — say, the `DbConnection` in `DemoDomainWiring()` — and explain what would go wrong,
+concretely, if the `using` were removed and the connection were never explicitly closed.
 
 **Challenge 3 — Additive**
-Add three or four more `Exercise` instances to the catalogue built in `Program.cs`, covering
-movement patterns not already represented (for example, a carry, a rotation, or a pull).
-Wire at least one of them into a new `SessionEntry` on the existing session.
+Add a parameterized `UPDATE` statement — a new function, `UpdateExerciseCategory(DbConnection
+connection, Guid exerciseId, string newCategory)` — that changes a single exercise's
+`category` column by `id`. Call it once in `DemoDomainWiring()` after the catalogue is seeded,
+and confirm the change shows up when you `SelectAllExercises()` again.
 
 **Challenge 4 — Analytical**
-`SessionEntry` stores `Sets`, `Reps`, and `Resistance` as separate fields. Imagine a
-`TotalVolume` value for a session — sets × reps × resistance, summed across every entry.
-Should `TotalVolume` be a stored field somewhere in this domain model, or computed on demand
-from the fields that already exist? Justify your answer in terms of what could go wrong with
-whichever choice you didn't pick.
+Find the exact lines in `Program.cs` where SQL text, connection management, and the
+in-memory domain-wiring demo are all sitting in the same function. If you had to explain to
+someone why that's a problem — not just that "it's messy" — what specifically would you
+point to?
 
 **Challenge 5 — Additive (stretch)**
-Add a `TrainingWeek` with at least two `Session` instances in it to the `Program.cs`
-demonstration, and print a summary showing how many sessions and total entries the week
-contains. You'll need to decide whether that summary is a new method on `TrainingWeek` or
-logic that lives in `Program.cs` — either is defensible at this stage, but be ready to say
-why you picked the one you did.
+Rename the `category` column to `movement_category` — in `schema.sql`, and everywhere in
+`Program.cs` that needs to change to keep the app working. Count how many places you had to
+touch. Keep that number in mind for the next branch's thought piece.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. Every object in this branch lives only in memory. Restart the app, and everything — the
-   exercise catalogue, every logged session — is gone. How do you persist it?
-2. Before any framework helps you with persistence, what does it actually cost to store and
-   retrieve this domain by hand — connections, queries, mapping rows back to objects?
+1. All the SQL lives directly in `Program.cs`. Rename the `exercise` table itself (not just
+   a column, this time) — how many places do you have to hunt through, and how confident are
+   you that you found every one of them?
+2. Every query in this phase reads or writes one specific type, `Exercise`, by hand. If a
+   second table needed the exact same pattern — open a connection, build a command, map a
+   reader — what part of that pattern could be written once and reused, instead of retyped?
 
 ---
 
-*Previous branch: none — this is the first phase.*
-*Next branch: `phase-02_persistence_ado-raw-sql`*
+*Previous branch: `phase-01_domain_plain-csharp-classes`*
+*Next branch: `phase-03_persistence_repo-pattern-ado`*
