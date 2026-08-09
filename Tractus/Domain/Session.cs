@@ -7,38 +7,42 @@ namespace Tractus.Domain;
  * wholesale, which reflects how a session is built up in practice.
  *
  * The entries list is exposed as IReadOnlyList<SessionEntry> to prevent external
- * mutation — all changes go through AddEntry(). This is a deliberate boundary that will
- * matter more once persistence is introduced in phase-02. */
+ * mutation — all changes go through AddEntry(). Since phase-05, entries are genuinely
+ * persisted: TractusDbContext configures the private `entries` field below as this
+ * relationship's backing field directly, so EF Core populates it the same way AddEntry()
+ * does — by adding to the list — without needing a public setter anywhere. */
 public class Session
 {
-    // Id and Date are readonly — a session's identity and when it occurs do not change
-    // after construction.
-    private readonly Guid id;
-    private readonly DateOnly date;
+    // Id and Date are private-set auto-properties — see the phase-05 README for why
+    // phase-01's readonly fields became mutable-in-principle, immutable-in-practice
+    // properties instead.
+    public Guid Id { get; private set; }
+    public DateOnly Date { get; private set; }
 
-    /* entries is readonly — the list reference never changes — but the list itself is
-     * mutable via AddEntry(). readonly on a collection field means the reference can't
-     * be swapped out, not that the list is frozen. Exposing it as IReadOnlyList<T>
-     * through the Entries property is what actually prevents external code from adding
-     * or removing entries directly — all mutations go through AddEntry(). */
-    private readonly List<SessionEntry> entries;
+    /* entries is the backing field EF Core populates directly for the Entries
+     * navigation (see TractusDbContext.OnModelCreating). The list reference itself
+     * never changes after construction — only its contents do, via AddEntry() or via
+     * EF Core materializing rows into it. */
+    private readonly List<SessionEntry> entries = new();
 
     public Session(Guid id, DateOnly date)
     {
-        this.id = id;
-        this.date = date;
-        entries = new List<SessionEntry>();
+        Id = id;
+        Date = date;
+    }
+
+    // NOTE: EF Core materialization constructor.
+    private Session()
+    {
     }
 
     public void AddEntry(SessionEntry entry) => entries.Add(entry);
 
-    public Guid Id => id;
-    public DateOnly Date => date;
     public IReadOnlyList<SessionEntry> Entries => entries.AsReadOnly();
 
     public override string ToString()
     {
         var lines = entries.Select(e => e.ToString());
-        return $"Session [{date}]{Environment.NewLine}{string.Join(Environment.NewLine, lines)}";
+        return $"Session [{Date}]{Environment.NewLine}{string.Join(Environment.NewLine, lines)}";
     }
 }
