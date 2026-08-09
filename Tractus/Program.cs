@@ -9,6 +9,38 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
+/* NOTE: AddSingleton here, not AddScoped — this is a deliberate exception, not the
+ * pattern to copy elsewhere. SQLite's ":memory:" database only exists for the lifetime
+ * of the one connection that created it (see phase-02's README), so this app needs
+ * exactly one connection, alive for the whole process. Sharing one mutable connection
+ * across concurrent requests would be a real concurrency bug in a multi-request app —
+ * see the phase-04 README's "A note on the DbConnection lifetime" for the full
+ * reasoning. The schema is applied inside this factory, so it only ever runs once, the
+ * first time the container needs to construct the singleton. */
+builder.Services.AddSingleton<DbConnection>(_ =>
+{
+    var connection = new SqliteConnection("Data Source=:memory:");
+    connection.Open();
+
+    try
+    {
+        RunSchema(connection);
+    }
+    catch (DbException ex)
+    {
+        Console.WriteLine($"Database error while running schema.sql: {ex.Message}");
+        throw;
+    }
+
+    return connection;
+});
+
+// NOTE: AddScoped is the idiomatic repository lifetime — one instance per scope, the
+// same lifetime a real per-request unit of work will use once phase-08 adds controllers.
+builder.Services.AddScoped<IExerciseRepository, AdoExerciseRepository>();
+builder.Services.AddScoped<ISessionRepository, AdoSessionRepository>();
+builder.Services.AddScoped<DomainWiringDemo>();
+
 var app = builder.Build();
 
 app.UseHttpsRedirection();
@@ -16,31 +48,17 @@ app.UseHttpsRedirection();
 app.MapControllers();
 
 /* NOTE: this is still a scaffold — no controllers wired to the domain yet. Compare this
- * file's length to phase-02's version of it: this is what a composition root looks
- * like — the one place concrete types (SqliteConnection, AdoExerciseRepository,
- * AdoSessionRepository) get named at all. Everything below only ever depends on the
- * IExerciseRepository/ISessionRepository interfaces. */
-using DbConnection connection = new SqliteConnection("Data Source=:memory:");
-connection.Open();
-
-try
+ * file to phase-03's version: there is no `new AdoExerciseRepository(...)` or
+ * `new DomainWiringDemo(...)` anywhere here anymore. The container reads
+ * DomainWiringDemo's constructor, resolves IExerciseRepository and ISessionRepository
+ * (which in turn resolves DbConnection), and hands back a fully-constructed instance —
+ * entirely from the four registration lines above. A scope is created explicitly here
+ * because there's no HTTP request yet to create one implicitly. */
+using (var scope = app.Services.CreateScope())
 {
-    RunSchema(connection);
+    var demo = scope.ServiceProvider.GetRequiredService<DomainWiringDemo>();
+    demo.Run();
 }
-catch (DbException ex)
-{
-    Console.WriteLine($"Database error while running schema.sql: {ex.Message}");
-    throw;
-}
-
-// NOTE: manual dependency injection — these two repositories are constructed here, once,
-// and passed into DomainWiringDemo's constructor by hand. phase-04 automates the "by
-// hand" part with a container; it doesn't change what's happening here.
-IExerciseRepository exerciseRepository = new AdoExerciseRepository(connection);
-ISessionRepository sessionRepository = new AdoSessionRepository(connection);
-
-var demo = new DomainWiringDemo(exerciseRepository, sessionRepository);
-demo.Run();
 
 app.Run();
 
