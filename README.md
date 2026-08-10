@@ -1,24 +1,17 @@
 # Tractus.NET
 
-> **Phase 06 — Generic Repository Base** | Tractus.NET · Web Dev Bootcamp
+> **Phase 07 — Service Layer and Three-Layer Architecture** | Tractus.NET · Web Dev Bootcamp
 
-Collapses the CRUD boilerplate that's identical across `EfExerciseRepository` and
-`EfSessionRepository` into one generic base class — and draws a hard line around exactly
-how much of that boilerplate actually generalizes.
+Gives business logic a home. Until now, it had nowhere to live except the console harness
+directly — this branch inserts a service layer between `DomainWiringDemo` and the
+repositories, and the console harness stops touching a repository at all.
 
-`GetAll()` is three lines of LINQ against `context.Exercises`. `GetAll()` on the session side
-is nearly the same three lines against `context.Sessions`. Every CRUD operation up to this
-point has required writing that LINQ out by hand, per entity, even though the *shape* of the
-operation — get everything, get one by id, add, update, remove — never actually changes.
-This branch factors that shape into `IRepository<T>`/`EfRepository<T>`, written once. What it
-doesn't do is anything closer to magic than that — and the gap between what generalizes and
-what doesn't is the entire point of this phase.
-
-> **A note on scope.** This phase also converts the repository layer to `async`/`await` —
-> `GetAllAsync()`, `GetByIdAsync()`, `AddAsync()` — matching EF Core's own idiomatic async
-> API (`ToListAsync()`, `FindAsync()`, `SaveChangesAsync()`). `Update()` and `Delete()` stay
-> synchronous on purpose; see [What to notice in the code](#-what-to-notice-in-the-code) for
-> why that split isn't an oversight.
+Every operation so far has been pure data access — get, add, update, delete, filter. Nothing
+in this repo has needed to combine two entities, derive a value from existing data, or
+validate an input before it reaches the database. That's about to change: adding an entry to
+a session means loading the session, loading the exercise, wiring them together, and saving
+— three steps across two entities, and nowhere sensible to put that logic except somewhere
+new. This branch is that somewhere.
 
 ---
 
@@ -48,8 +41,8 @@ what doesn't is the entire point of this phase.
 | `phase-03_persistence_repo-pattern-ado` | Repository pattern, interface + impl, manual DI | Repository pattern |
 | `phase-04_persistence_di-container-registration` | Built-in DI container, `AddScoped`, constructor injection | DI container |
 | `phase-05_orm_efcore-entities-dbcontext` | EF Core entities, `DbContext`, Data Annotations + Fluent API | ORM |
-| `📌 phase-06_orm_generic-repository-base` | **current phase** — Generic `IRepository<T>` / `EfRepository<T>` base | Generic repository |
-| `phase-07_architecture_service-layer-console` | Service layer, three-tier architecture | Service layer |
+| `phase-06_orm_generic-repository-base` | Generic `IRepository<T>` / `EfRepository<T>` base | Generic repository |
+| `📌 phase-07_architecture_service-layer-console` | **current phase** — Service layer, three-tier architecture | Service layer |
 | `phase-08_api_controllers-dtos` | MVC controllers, DTOs, Mapster, validation | REST API |
 | `phase-09_api_swagger-postgres` | Swashbuckle/Swagger UI, Postgres via Npgsql, EF Core Migrations | API docs + migrations |
 | `phase-10_domain_remaining-entities` | `TrainingWeek`, `User`, `UserProfile` promoted to EF Core entities | Persistence completeness |
@@ -65,7 +58,7 @@ what doesn't is the entire point of this phase.
 
 ### How challenges work
 
-Additive challenges from `phase-05` are solved in the first commit of this branch — look
+Additive challenges from `phase-06` are solved in the first commit of this branch — look
 for the `SOLUTION:` commit at the top of this branch's git history.
 
 ```bash
@@ -73,213 +66,163 @@ git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — entity state after `Add()` and after `SaveChanges()`
+### Challenge 1 — should `Update`/`Delete` be async too?
 
-Immediately after `context.Exercises.Add(exercise)`, the entity's state is `Added` — EF
-Core knows about it, but no `INSERT` has run yet. Immediately after `SaveChanges()`
-returns, its state becomes `Unchanged` — the database now matches what's tracked. That
-distinction is exactly why calling `SaveChanges()` a second time, with nothing new added
-or modified, is a no-op: EF Core looks at tracked entities' states to decide what SQL to
-generate, and `Unchanged` entities generate none.
+There's a real argument for it: both genuinely call `Context.SaveChanges()`, a database
+write, synchronously. Making them async (`UpdateAsync`, `DeleteAsync`, calling
+`SaveChangesAsync()`) would make the interface consistent — every method that touches the
+database would be async, no exceptions. What holds this branch back from doing it: `Update`
+and `Delete`'s *first* step (marking an already-tracked entity as `Modified`/`Deleted`) is
+genuinely synchronous, in-memory work — only the `SaveChanges()` call at the end is I/O. The
+asymmetry is honest about that distinction; making everything uniformly async would hide it.
+Reasonable teams land on either side of this one.
 
-### Challenge 2 — removing `.ThenInclude(e => e.Exercise)`
+### Challenge 2 — why `ExerciseRepository` needs no override
 
-`session.Entries[0].Exercise` would be `null` — not a thrown exception, just quietly
-absent. EF Core doesn't know or care that `Exercise` is a required, `NOT NULL`-constrained
-relationship at the C# level; without eager loading it there, the navigation property
-simply never gets populated. Calling `.Name` on that `null` reference immediately
-afterward is where the actual exception would appear — a `NullReferenceException`, several
-lines away from the real cause.
+`Exercise` has no relationships to eagerly load — every one of its properties is a scalar
+(`Guid`, `string`, an enum from `phase-07` onward). `Session` has `Entries`, a collection
+that requires `.Include()` to avoid coming back empty. The generic base's default
+`GetAllAsync()` is sufficient for any entity with no navigation properties to load;
+`Exercise` is exactly that, and `Session` isn't.
 
-### Challenge 4 — `Reclassify()` vs. `Done`'s public setter
+### Challenge 3 — `FindByMovementPatternAsync`
 
-Both are legitimate mutation points on an entity that's meant to change after creation, but
-they encode different amounts of intent. `Done`'s public setter says "any code, anywhere,
-can set this to any `bool`, for any reason" — there's no name attached to *why*.
-`Reclassify(string newCategory)` says "changing an exercise's category is a named business
-operation" — which matters the moment that operation needs to do more than one thing (log
-who reclassified it, validate the new category against a known list, whatever comes up
-later). `Done` would benefit from the same treatment if marking an entry complete ever
-needed side effects — a `MarkDone()` method, for instance, if completing an entry should
-also stamp a completion time. Today, `Done` is a single flag with no such needs, so the
-extra ceremony of a named method would be pure overhead — the right call depends on whether
-the mutation is ever more than "set this field," not on some universal rule.
+Solved in this branch's `SOLUTION:` commit, at the repository level — see
+`IExerciseRepository.cs`/`ExerciseRepository.cs`. It isn't called directly from
+`DomainWiringDemo`, though: this phase retires all direct repository access from the
+console harness (see below), so it's demonstrated through `ExerciseService` instead, once
+that exists.
 
-### Challenge 5 — cascade delete, confirmed
+### Challenge 5 — `GetByIdAsync()` returning `null`
 
-Deleting a `Session` via `EfSessionRepository.DeleteById()` and then querying
-`SessionEntries` directly (via the shadow `SessionId` property, through `EF.Property<T>()`)
-confirms the entries are gone too — the cascade-delete rule configured in
-`TractusDbContext` operates at the database level, without `DeleteById()` touching
-`SessionEntries` at all. See `CountEntriesForSession()` in `EfSessionRepository.cs` for
-exactly how a shadow property gets queried from LINQ.
-
-### Thought piece — a pattern the framework could absorb
-
-This entire branch is the answer, with a deliberate asterisk: the *shared* part of the
-pattern — get everything, get one, add, update, remove — collapses into
-`EfRepository<T>`, written once. The part that doesn't generalize — `FindByCategory`, and
-anything else that filters on a specific property — still gets written by hand, per
-repository, forever. See [Why we made this decision](#-why-we-made-this-decision) for why
-that's not a limitation of this repo's design, but a real ecosystem boundary.
+Already resolved, as it turns out — `ExerciseRepository.UpdateCategoryAsync()` was written
+against the inherited `GetByIdAsync()` from the start in `phase-06`, with an explicit
+`InvalidOperationException` when the id doesn't resolve to a row. Worth calling out
+directly: that's the same decision this challenge asks you to make explicitly — a missing
+id is treated as a caller error, loud and immediate, not a silent no-op.
 
 ---
 
 ## 💡 Why we made this decision
 
-**This is plumbing. The generic base is automating tedious repetition — some of it.**
-`EfExerciseRepository.GetAll()` and `EfSessionRepository.GetAll()` (before this branch)
-were nearly identical three-line methods, differing only in which `DbSet<T>` they queried.
-`EfRepository<T>.GetAllAsync()` writes that logic exactly once, generically, and both
-`ExerciseRepository` and `SessionRepository` inherit it for free. Make sure you can see
-what a generic base costs before you reach for one automatically: a `where T : class`
-constraint, and a layer of indirection between "the interface a caller depends on" and
-"the code that actually runs" — worth it here, because the repetition it removes is real
-and it only grows as more entities are added.
+**This is plumbing. The service layer is where business rules live, not where they get
+smuggled into whatever layer is closest at hand.** Before this branch,
+`DomainWiringDemo` called repositories directly — data access and "what this app actually
+does" were the same code. That works while every operation is a single CRUD call. It stops
+working the moment an operation needs two repositories, or needs to derive a value, or
+needs to reject bad input before it reaches the database — exactly what
+`SessionService.AddEntryToSessionAsync()` and `ComputeSiRisk()` need to do in this branch.
 
-**The sharpest ecosystem gap in this whole repo, and it should be taught as a gap, not
-smoothed over.** If you've worked through the Java branch of this repo, Spring Data JPA
-lets you write `List<Exercise> findByCategory(String category);` as a bare interface
-method — no body, no LINQ, no SQL — and Spring parses the *method name itself* to generate
-the JPQL query at startup. That's genuine framework magic, and **EF Core has no equivalent
-anywhere in this ecosystem.** There is no attribute, no naming convention, no
-source generator shipped with EF Core that turns a method signature into a query. LINQ is
-the query language, always, for every custom lookup — `FindByCategoryAsync` in
-`ExerciseRepository.cs` is a real method with a real `Where()` clause in its body, because
-there is no version of this repo where it could be anything else.
+**`AddEntryToSessionAsync()` is the cross-entity operation this whole phase is built
+around.** Adding an entry to a session means: load the session, load the exercise, build a
+`SessionEntry` that references both, attach it to the session, save. No single repository
+can do that — `ISessionRepository` doesn't know about `Exercise`, and `IExerciseRepository`
+doesn't know about `Session`. `SessionService` depends on *both* repositories precisely
+because this operation genuinely spans both entities. That's what a service layer is for:
+coordination a single repository structurally cannot do.
 
-**This changes what "the pain point left in place" actually means, compared to Java.** In
-the Java branch, the thought piece heading into this phase's equivalent is "there's no
-service layer yet" — full stop; Spring Data JPA had already made *every* CRUD and simple
-query operation disappear behind an interface. Here, the honest version is two pain points,
-not one: there's still no service layer (same as Java, see `phase-07`), **and** every
-domain-specific query — today's `FindByCategoryAsync`, tomorrow's whatever-comes-next —
-requires a developer to write LINQ by hand, in every repository that needs it, permanently.
-That's not a `phase-06`-only cost this repo hasn't gotten around to removing yet. It's the
-honest shape of "the implementation disappears" in this ecosystem: narrower than Spring's
-version, and worth knowing that going in, not discovering by accident on the job.
+**`SiRisk` belongs here, not on the entity and not in the repository.** `ComputeSiRisk()`
+derives a risk level from a `SessionEntry`'s `Laterality` and its `Exercise`'s
+`MovementPredictability` — a piece of domain knowledge about injury risk, not a stored
+fact. It's never written to the database and never stored on `SessionEntry` itself; it's
+computed fresh, every time, from data that's already there. If you've worked through the
+Java branch, note that it computes `siRisk` per-`Exercise`, from fields that live directly
+on `Exercise` there — this port computes it per-`SessionEntry` instead, using the entry's
+own `Laterality`, because that's where `Laterality` has lived in this domain since
+`phase-01` (a session-specific choice, not a fixed catalogue attribute). Same domain
+knowledge, applied at the point in this port's model where the underlying data actually
+lives.
 
-**Neither framework's approach is a straightforward "more magic, less magic" comparison.**
-Spring Data JPA's convention-over-configuration style buys you a lot for free, at the cost
-of a runtime step (method-name parsing) that can fail in ways a compiler can't catch —
-misspell `findByCategroy` and Spring won't notice until you run it. EF Core's
-explicit-LINQ-always style means every custom query is compiler-checked, refactor-safe, and
-debuggable with an ordinary breakpoint — at the cost of writing it yourself, every time.
-Say this to students directly: it's a legitimate philosophy difference, not a missing
-feature to apologize for.
+**Dependency direction only ever points one way.** Presentation (`DomainWiringDemo`) depends
+on services. Services depend on repositories. Repositories depend on `TractusDbContext`.
+Nothing flows back up — a repository has never heard of `DomainWiringDemo`, and after this
+branch, `DomainWiringDemo` has never heard of a repository either.
 
 ```mermaid
-classDiagram
-    class IRepository~T~ {
-        <<interface>>
-        +GetByIdAsync(Guid) Task~T?~
-        +GetAllAsync() Task~IReadOnlyList~T~~
-        +AddAsync(T) Task
-        +Update(T) void
-        +Delete(T) void
-    }
-    class EfRepository~T~ {
-        #Context TractusDbContext
-        +GetByIdAsync(Guid) Task~T?~
-        +GetAllAsync() Task~IReadOnlyList~T~~
-        +AddAsync(T) Task
-        +Update(T) void
-        +Delete(T) void
-    }
-    class IExerciseRepository {
-        <<interface>>
-        +FindByCategoryAsync(string) Task~IReadOnlyList~Exercise~~
-        +UpdateCategoryAsync(Guid, string) Task
-    }
-    class ExerciseRepository {
-        +FindByCategoryAsync(string) Task~IReadOnlyList~Exercise~~
-        +UpdateCategoryAsync(Guid, string) Task
-    }
-    class ISessionRepository {
-        <<interface>>
-        +CountAsync() Task~int~
-        +CountEntriesForSessionAsync(Guid) Task~int~
-    }
-    class SessionRepository {
-        +GetAllAsync() Task~IReadOnlyList~Session~~
-        +CountAsync() Task~int~
-        +CountEntriesForSessionAsync(Guid) Task~int~
-    }
-
-    IRepository~T~ <|.. EfRepository~T~
-    EfRepository~T~ <|-- ExerciseRepository
-    EfRepository~T~ <|-- SessionRepository
-    IExerciseRepository <|-- IRepository~T~
-    ISessionRepository <|-- IRepository~T~
-    IExerciseRepository <|.. ExerciseRepository
-    ISessionRepository <|.. SessionRepository
+flowchart LR
+    Demo["DomainWiringDemo\n(presentation)"] --> ExSvc["IExerciseService"]
+    Demo --> SeSvc["ISessionService"]
+    ExSvc -.implemented by.-> ExSvcImpl["ExerciseService"]
+    SeSvc -.implemented by.-> SeSvcImpl["SessionService"]
+    ExSvcImpl --> ExRepo["IExerciseRepository"]
+    SeSvcImpl --> ExRepo
+    SeSvcImpl --> SeRepo["ISessionRepository"]
+    ExRepo -.implemented by.-> ExRepoImpl["ExerciseRepository"]
+    SeRepo -.implemented by.-> SeRepoImpl["SessionRepository"]
+    ExRepoImpl --> Ctx["TractusDbContext"]
+    SeRepoImpl --> Ctx
 ```
+
+**No `[Transactional]`-equivalent needed for the common case.** If you've worked through
+the Java branch, Spring's `@Transactional` is something you reach for explicitly, often per
+method, to define a transaction boundary. EF Core's `SaveChangesAsync()` is implicitly
+transactional for a single call — every change tracked since the last save commits or rolls
+back together, automatically. `SessionService.AddEntryToSessionAsync()` doesn't need any
+transaction attribute or explicit `BeginTransaction()` call for this reason. An explicit
+`IDbContextTransaction` only becomes necessary when an operation needs multiple separate
+`SaveChanges()` calls to succeed or fail as one unit — a scenario this repo doesn't hit yet.
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- Add [`Tractus/Persistence/IRepository.cs`](Tractus/Persistence/IRepository.cs) — a
-  generic interface: `GetByIdAsync`, `GetAllAsync`, `AddAsync`, `Update`, `Delete`.
-- Add [`Tractus/Persistence/EfRepository.cs`](Tractus/Persistence/EfRepository.cs) — a
-  generic base class implementing `IRepository<T>` once, against `Context.Set<T>()`.
-  `GetAllAsync()` is `virtual`, so an entity with relationship-specific loading needs
-  (`Session`) can override it.
-- Rename `EfExerciseRepository`/`EfSessionRepository` to
-  [`ExerciseRepository`](Tractus/Persistence/ExerciseRepository.cs)/[`SessionRepository`](Tractus/Persistence/SessionRepository.cs),
-  now extending `EfRepository<Exercise>`/`EfRepository<Session>`. Each keeps only the
-  methods that don't generalize: `FindByCategoryAsync` on the exercise side,
-  `CountAsync`/`CountEntriesForSessionAsync` and an overridden `GetAllAsync()` (for the
-  `.Include()` chain) on the session side.
-- Convert `IExerciseRepository`/`ISessionRepository` to extend `IRepository<Exercise>`/
-  `IRepository<Session>`, keeping only their entity-specific method signatures.
-- Convert the repository layer, `DomainWiringDemo`, `CatalogueSummary`, and `Program.cs`
-  to `async`/`await` throughout, matching EF Core's own async API.
+- Add [`Tractus/Domain/MovementPredictability.cs`](Tractus/Domain/MovementPredictability.cs)
+  (`Controlled`, `Dynamic`, `Unpredictable`) and
+  [`SiRiskLevel.cs`](Tractus/Domain/SiRiskLevel.cs) (`Low`, `LowMedium`, `Medium`,
+  `MediumHigh`, `High`) — two new enums, plus a `MovementPredictability` property on
+  `Exercise`.
+- Add [`Tractus/Services/IExerciseService.cs`](Tractus/Services/IExerciseService.cs) /
+  [`ExerciseService.cs`](Tractus/Services/ExerciseService.cs) — wraps
+  `IExerciseRepository`, adding input validation (a blank category or movement pattern is
+  rejected before it reaches the repository) that has no home in the repository layer.
+- Add [`Tractus/Services/ISessionService.cs`](Tractus/Services/ISessionService.cs) /
+  [`SessionService.cs`](Tractus/Services/SessionService.cs) — wraps *both*
+  `ISessionRepository` and `IExerciseRepository`, adding `AddEntryToSessionAsync()` (the
+  cross-entity operation) and two derived-field computations, `ComputeSiRisk()` and
+  `ComputeSessionTrunkLoad()`.
+- Register both services as `AddScoped` in `Program.cs` — no attribute equivalent to
+  `[Service]` needed, same explicit-registration pattern from `phase-04`.
+- Refactor `DomainWiringDemo` to depend on `IExerciseService`/`ISessionService` exclusively
+  — every direct repository call it used to make is now a service call instead.
 
 ---
 
 ## 🏆 The abstraction we earned
 
-> CRUD boilerplate exists in exactly one place — `EfRepository<T>`. Adding a third
-> entity's repository (when `phase-10` promotes `TrainingWeek`, `User`, and `UserProfile`)
-> will mean one class declaration, `class TrainingWeekRepository : EfRepository<TrainingWeek>,
-> ITrainingWeekRepository`, and zero CRUD method bodies. What doesn't shrink is real, and
-> it's worth stating plainly rather than letting the benefit above overstate itself: every
-> domain-specific query — `FindByCategoryAsync` today, whatever a new entity needs
-> tomorrow — is still hand-written LINQ, in every repository, forever. The generic base
-> earns exactly the boilerplate it removes, no more.
+> `DomainWiringDemo` → service → repository → database. When REST controllers replace the
+> console harness in `phase-08`, they'll slot in exactly where `DomainWiringDemo` is now —
+> the service and repository layers underneath don't change at all, because the console
+> harness was never anything more than one particular caller of the service layer. The
+> cost is real: a simple save now crosses two layers instead of one, and this branch adds
+> four new files for logic that could, today, still fit in `DomainWiringDemo` directly. The
+> payoff isn't visible yet — it shows up the moment a second caller (a controller) needs the
+> exact same business logic the console harness already has, with zero duplication.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Describe** what the generic repository base provides and what per-entity code it
-  replaces — shared CRUD, written once, instead of near-identical `GetAll`/`Insert`
-  methods per repository.
-- **Contrast** this with Spring Data JPA's method-name query derivation
-  (`findByCategory` → generated JPQL) — the central divergence for this phase; see
-  [Why we made this decision](#-why-we-made-this-decision) for the full argument.
+- **Describe** the role of a service layer in a three-tier architecture — the layer where
+  business rules, validation, and cross-entity coordination live, distinct from both
+  storage and presentation.
+- **Explain** why business logic shouldn't live in the persistence layer (a repository has
+  no business context, only data-access concerns) or the presentation layer (a console
+  harness or controller should orchestrate calls, not contain the rules).
 
 ### Apply
-- **Construct** a generic repository interface and base implementation shared across
-  entities — `IRepository<T>` and `EfRepository<T>`.
-- **Extend** the generic base to add entity-specific query methods not covered by shared
-  CRUD — `FindByCategoryAsync` on `ExerciseRepository`.
+- **Construct** a service class encapsulating business logic, including derived-field
+  computation — `SessionService.ComputeSiRisk()` and `ComputeSessionTrunkLoad()`, mirroring
+  the Java domain's `siRisk` and `sessionTrunkLoad` derivations.
+- **Demonstrate** repositories being used exclusively from within services, never from the
+  presentation layer — `DomainWiringDemo` has no repository dependency anywhere after this
+  branch.
+- **Refactor** the console harness to delegate all logic to services.
 
 ### Analyze
-- **Compare** the boilerplate eliminated by the generic base (shared CRUD, one
-  implementation) against what remains irreducibly entity-specific (every custom query,
-  written by hand, in every repository that needs one).
-- **Identify** scenarios where a shared generic base is insufficient and a custom method is
-  required — `SessionRepository` overriding `GetAllAsync()` for eager loading is a real
-  example already in this codebase, not a hypothetical.
-
-### Evaluate
-- **Reflect** on the full persistence journey from `phase-02`'s raw ADO.NET to this
-  phase's generic repository base — name what each layer (raw SQL, the repository
-  pattern, the DI container, EF Core, the generic base) actually abstracted away, and
-  what it cost to add.
+- **Map** the dependency direction: presentation → service → repository, nothing flows
+  upward — see the diagram above, and confirm it by tracing `DomainWiringDemo`'s
+  constructor parameters against `SessionService`'s.
 
 ---
 
@@ -287,40 +230,42 @@ classDiagram
 
 | Concept | Plain English |
 |---|---|
-| **Generic repository** | A single class, parameterized by entity type (`EfRepository<T>`), implementing the CRUD operations every entity needs identically. |
-| **`where T : class`** | A generic constraint restricting `T` to reference types — required here because EF Core entities are always classes, and some EF Core APIs (like `Set<T>()`) require it. |
-| **Method-name query derivation** | Spring Data JPA's technique of generating a query from a method's name alone (`findByCategory`). EF Core has no equivalent — see the divergence discussion above. |
-| **`virtual`/`override`** | `EfRepository<T>.GetAllAsync()` is `virtual`, so `SessionRepository` can `override` it to add an `.Include()` chain the generic version has no way to know about. |
+| **Service layer** | The middle tier of a three-layer architecture — business logic and coordination, sitting between presentation and persistence. |
+| **Cross-entity operation** | Business logic that genuinely needs more than one repository — `AddEntryToSessionAsync()` needs both `Session` and `Exercise`. |
+| **Derived value** | Data computed from what's already stored, never itself stored — `SiRisk`, computed fresh from `Laterality` and `MovementPredictability` every time it's asked for. |
+| **Implicit transaction** | EF Core's default: a single `SaveChangesAsync()` call is automatically all-or-nothing, with no attribute or explicit transaction object required. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Persistence/IRepository.cs`](Tractus/Persistence/IRepository.cs) and [`EfRepository.cs`](Tractus/Persistence/EfRepository.cs)**
-Five methods, one implementation, reused by every entity. Notice `Update` and `Delete` are
-*not* async — `DbSet<T>.Update()`/`.Remove()` only change in-memory tracking state, they
-don't touch the database until `SaveChanges()` runs, which this base class still calls
-synchronously inside them. `GetByIdAsync`, `GetAllAsync`, and `AddAsync` are async because
-they (or the `SaveChangesAsync()` inside `AddAsync`) genuinely hit the database. This
-asymmetry is intentional, not an inconsistency — Challenge 1 below asks you to defend it.
+**[`Tractus/Services/ExerciseService.cs`](Tractus/Services/ExerciseService.cs)**
+Most methods are one-line pass-throughs to `IExerciseRepository` — that's expected, not a
+sign this layer is pointless. `FindByCategoryAsync`/`FindByMovementPatternAsync` add a
+blank-input check before delegating; that check has no natural home in the repository
+(which shouldn't know what a "valid" category looks like) or the presentation layer (which
+shouldn't duplicate the rule every place it calls this method).
 
-**[`Tractus/Persistence/SessionRepository.cs`](Tractus/Persistence/SessionRepository.cs)**
-`GetAllAsync()` is `override`n here specifically to add back the `.Include().ThenInclude()`
-chain from `phase-05` — the generic base's version has no way to know `Session` needs
-eager loading and `Exercise` doesn't. This is the concrete answer to "where is a shared
-base insufficient": right here, on the one entity in this codebase with a relationship to
-eagerly load.
+**[`Tractus/Services/SessionService.cs`](Tractus/Services/SessionService.cs)**
+`AddEntryToSessionAsync()` is the method this phase is about: it loads a `Session` and an
+`Exercise` from two different repositories, constructs a `SessionEntry`, wires it in via
+`Session.AddEntry()`, and persists the result — logic no single repository could contain.
+`ComputeSiRisk()` and `ComputeSessionTrunkLoad()` are pure functions by contrast — no
+repository call in either — deriving a value from data already in hand: the first from a
+single entry's `Laterality` and `Exercise.MovementPredictability`, the second by summing
+`Resistance` across a session's `"Anti-Rotation / SI"` entries.
 
-**[`Tractus/Persistence/ExerciseRepository.cs`](Tractus/Persistence/ExerciseRepository.cs)**
-`FindByCategoryAsync` is the method this phase's whole divergence discussion is about —
-three lines of LINQ, written by hand, because there's no framework feature that could write
-it for us. Compare its length to how little code `GetAllAsync`, `AddAsync`, and the rest
-needed after moving to the generic base — that contrast *is* the lesson.
+**[`Tractus/Domain/Exercise.cs`](Tractus/Domain/Exercise.cs)**
+Gained a `MovementPredictability` property — the public constructor's parameter list grew
+for the first time since `phase-01`. Every existing call site (`DomainWiringDemo`'s seed
+catalogue) needed an explicit value; there was no sensible default to fall back to
+silently.
 
-**[`Tractus/DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs) and [`Program.cs`](Tractus/Program.cs)**
-Both are `async` now — `DomainWiringDemo.RunAsync()`, and `Program.cs`'s top-level
-statements `await` it. Every repository call in `DomainWiringDemo` gained an `await`;
-nothing about *what* it does changed.
+**[`Tractus/DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs)**
+No `IExerciseRepository` or `ISessionRepository` anywhere in this file anymore — only
+`IExerciseService` and `ISessionService`. Compare its constructor to `phase-06`'s version:
+same shape, different dependencies, and that similarity is the point — swapping what a
+class depends on doesn't require rewriting how it's constructed.
 
 ---
 
@@ -331,11 +276,10 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-The console output is the same as `phase-05`'s — same catalogue, same sessions, same
-cascade-delete check, same category lookup. Every repository call now runs through
-`async`/`await` and, for shared CRUD, through `EfRepository<T>` — none of that is visible
-in what gets printed, only in the code that produces it. If you diff this phase's output
-against `phase-05`'s, the only differences should be the randomly-generated `Guid`s.
+The output includes everything from `phase-06`, plus a new entry added to a session via
+`SessionService.AddEntryToSessionAsync()` after the fact, a `SiRisk` level printed for every
+entry in that session, and a trunk-load total for the session — all three computed fresh,
+never stored.
 
 ```
 dotnet test
@@ -348,46 +292,44 @@ Still no external services required.
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-`EfRepository<T>.Update()` and `.Delete()` are synchronous, while `GetByIdAsync()`,
-`GetAllAsync()`, and `AddAsync()` are all `async`. Both `Update()` and `Delete()` call
-`Context.SaveChanges()` internally, which genuinely does hit the database. Defend or
-challenge this asymmetry — should `Update`/`Delete` be async too, for consistency? What
-would change if they were?
+`ExerciseService.FindByCategoryAsync()` rejects a blank category before calling
+`IExerciseRepository.FindByCategoryAsync()`. Why does this check belong in the service and
+not in `ExerciseRepository` itself? What would go wrong, concretely, if the repository were
+the one enforcing it?
 
 **Challenge 2 — Analytical**
-`SessionRepository` overrides `GetAllAsync()`, but `ExerciseRepository` doesn't override
-anything from `EfRepository<T>` — it only adds `FindByCategoryAsync`. What specific
-property of `Exercise` (versus `Session`) makes the generic base's default `GetAllAsync()`
-sufficient for it?
+`SessionService`'s constructor takes both `ISessionRepository` and `IExerciseRepository`.
+`ExerciseService`'s constructor takes only `IExerciseRepository`. What specifically about
+`AddEntryToSessionAsync()` forces `SessionService` to depend on both, when
+`ExerciseService` never needs to know `Session` exists at all?
 
 **Challenge 3 — Additive**
-Add `FindByMovementPatternAsync(string movementPattern)` to `IExerciseRepository` and
-`ExerciseRepository`, following the exact same pattern as `FindByCategoryAsync`. Call it
-once in `DomainWiringDemo` to print every `"Press"` movement-pattern exercise.
+Add a `RemoveEntryFromSessionAsync(Guid sessionId, Guid entryId)` method to
+`ISessionService`/`SessionService` — the inverse of `AddEntryToSessionAsync()`. You'll need
+to decide how to remove a single `SessionEntry` from a loaded `Session`'s `Entries`
+collection and persist that change; `Session` currently has no `RemoveEntry()` method, only
+`AddEntry()`.
 
 **Challenge 4 — Analytical**
-Imagine Spring Data JPA's `findByCategory(String category)` really did exist for EF Core —
-a hypothetical method-name-parsing feature. What would you gain if you had it? What would
-you lose, as a developer trying to understand a bug in a query you didn't write the LINQ
-for? Come down on a side.
+`ComputeSiRisk()` takes a `SessionEntry` and returns a `SiRiskLevel` — it never touches a
+repository. Could it have been a `static` method instead of an instance method on
+`SessionService`? What would you gain or lose by making that change?
 
 **Challenge 5 — Additive (stretch)**
-`EfRepository<T>.GetByIdAsync()` returns `T?` — nullable, because the row might not exist.
-Every place this repo currently calls something like `context.Exercises.Single(...)`
-instead (see `UpdateCategoryAsync` in `ExerciseRepository`) throws if the row is missing
-rather than returning `null`. Refactor `UpdateCategoryAsync` to use the inherited
-`GetByIdAsync()` instead, and decide — and implement — what should happen if it returns
-`null`.
+`SessionService` has no method to compute the *total* `SiRisk` picture for an entire
+session — only per-entry. Add `Task<IReadOnlyDictionary<SiRiskLevel, int>>
+SummarizeSiRiskAsync(Guid sessionId)`, returning a count of entries at each risk level for
+that session. Call it once in `DomainWiringDemo` and print the result.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. There is no business logic layer anywhere in this codebase. `DomainWiringDemo` calls
-   repositories directly, and it's still just a console harness. Where does validation, or
-   an operation that touches more than one repository, belong once HTTP arrives?
+1. The service layer is complete but only reachable from a console harness running in the
+   same process. How does an external client — a browser, a mobile app, another
+   service — reach it?
 
 ---
 
-*Previous branch: `phase-05_orm_efcore-entities-dbcontext`*
-*Next branch: `phase-07_architecture_service-layer-console`*
+*Previous branch: `phase-06_orm_generic-repository-base`*
+*Next branch: `phase-08_api_controllers-dtos`*
