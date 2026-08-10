@@ -15,9 +15,9 @@ public class CatalogueSummary : ICatalogueSummary
         this.exerciseRepository = exerciseRepository;
     }
 
-    public string Describe()
+    public async Task<string> DescribeAsync()
     {
-        var catalogue = exerciseRepository.GetAll();
+        var catalogue = await exerciseRepository.GetAllAsync();
         var categoryCount = catalogue.Select(e => e.Category).Distinct().Count();
 
         return $"{catalogue.Count} exercises across {categoryCount} categories";

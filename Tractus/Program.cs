@@ -34,8 +34,8 @@ builder.Services.AddDbContext<TractusDbContext>((serviceProvider, options) =>
 
 // NOTE: AddScoped is the idiomatic repository lifetime — one instance per scope, the
 // same lifetime a real per-request unit of work will use once phase-08 adds controllers.
-builder.Services.AddScoped<IExerciseRepository, EfExerciseRepository>();
-builder.Services.AddScoped<ISessionRepository, EfSessionRepository>();
+builder.Services.AddScoped<IExerciseRepository, ExerciseRepository>();
+builder.Services.AddScoped<ISessionRepository, SessionRepository>();
 builder.Services.AddScoped<DomainWiringDemo>();
 builder.Services.AddScoped<ICatalogueSummary, CatalogueSummary>();
 
@@ -45,30 +45,30 @@ app.UseHttpsRedirection();
 
 app.MapControllers();
 
-/* NOTE: this is still a scaffold — no controllers wired to the domain yet. Compare this
- * file to phase-04's version: RunSchema() and schema.sql are gone.
- * context.Database.EnsureCreated() generates the schema from the EF Core model instead
- * — a phase-05-only stand-in; phase-09 replaces it with real EF Core Migrations. */
+/* NOTE: this is still a scaffold — no controllers wired to the domain yet.
+ * ExerciseRepository/SessionRepository (phase-06's generic-base-backed classes) replace
+ * EfExerciseRepository/EfSessionRepository here, and every call below is now awaited —
+ * see DomainWiringDemo.RunAsync(). */
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<TractusDbContext>();
     dbContext.Database.EnsureCreated();
 
     var demo = scope.ServiceProvider.GetRequiredService<DomainWiringDemo>();
-    demo.Run();
+    await demo.RunAsync();
 
     var summary = scope.ServiceProvider.GetRequiredService<ICatalogueSummary>();
-    Console.WriteLine($"Catalogue summary: {summary.Describe()}");
+    Console.WriteLine($"Catalogue summary: {await summary.DescribeAsync()}");
 }
 
-/* A second, independent scope — same lesson as phase-04, still true with EF Core in the
- * picture: this scope gets its own TractusDbContext and its own EfExerciseRepository,
- * but both are configured against the same singleton DbConnection, so GetAll() still
- * sees every row the first scope inserted. */
+/* A second, independent scope — same lesson as phase-04, still true with EF Core and the
+ * generic repository base in the picture: this scope gets its own TractusDbContext and
+ * its own ExerciseRepository, but both are configured against the same singleton
+ * DbConnection, so GetAllAsync() still sees every row the first scope inserted. */
 using (var secondScope = app.Services.CreateScope())
 {
     var secondScopeExerciseRepository = secondScope.ServiceProvider.GetRequiredService<IExerciseRepository>();
-    var rowsSeenFromSecondScope = secondScopeExerciseRepository.GetAll();
+    var rowsSeenFromSecondScope = await secondScopeExerciseRepository.GetAllAsync();
     Console.WriteLine($"Second scope sees {rowsSeenFromSecondScope.Count} exercise rows (same singleton connection).");
 }
 

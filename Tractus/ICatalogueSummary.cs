@@ -4,5 +4,5 @@ namespace Tractus;
 // service resolved by the container alongside DomainWiringDemo.
 public interface ICatalogueSummary
 {
-    string Describe();
+    Task<string> DescribeAsync();
 }
