@@ -36,4 +36,8 @@ public class ExerciseRepository : EfRepository<Exercise>, IExerciseRepository
      * implementation doesn't disappear for custom queries" looks like in code. */
     public async Task<IReadOnlyList<Exercise>> FindByCategoryAsync(string category) =>
         await Context.Exercises.Where(e => e.Category == category).ToListAsync();
+
+    // SOLUTION (phase-06 Challenge 3).
+    public async Task<IReadOnlyList<Exercise>> FindByMovementPatternAsync(string movementPattern) =>
+        await Context.Exercises.Where(e => e.MovementPattern == movementPattern).ToListAsync();
 }

@@ -12,4 +12,8 @@ public interface IExerciseRepository : IRepository<Exercise>
     // A hand-written LINQ query — see the phase-06 README for why there's no
     // alternative to writing this by hand in this ecosystem.
     Task<IReadOnlyList<Exercise>> FindByCategoryAsync(string category);
+
+    // SOLUTION (phase-06 Challenge 3): same pattern as FindByCategoryAsync, filtering on
+    // MovementPattern instead.
+    Task<IReadOnlyList<Exercise>> FindByMovementPatternAsync(string movementPattern);
 }
