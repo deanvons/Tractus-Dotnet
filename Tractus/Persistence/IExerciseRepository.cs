@@ -2,18 +2,14 @@ using Tractus.Domain;
 
 namespace Tractus.Persistence;
 
-/* The data-access contract for Exercise. Notice what's absent: no DbConnection, no
- * DbCommand, no SQL, anywhere in this file. A caller depending on this interface knows
- * what operations exist and nothing about how they're carried out. */
-public interface IExerciseRepository
+/* The data-access contract for Exercise. Shared CRUD (GetByIdAsync, GetAllAsync,
+ * AddAsync, Update, Delete) comes from IRepository<Exercise> — nothing about it is
+ * repeated here. Only what's genuinely specific to Exercise is declared in this file. */
+public interface IExerciseRepository : IRepository<Exercise>
 {
-    IReadOnlyList<Exercise> GetAll();
-    void Insert(Exercise exercise);
-    void UpdateCategory(Guid exerciseId, string newCategory);
+    Task UpdateCategoryAsync(Guid exerciseId, string newCategory);
 
-    // SOLUTION (Challenge 3): remove a single exercise from the catalogue by id.
-    void DeleteById(Guid exerciseId);
-
-    // SOLUTION (phase-05 Challenge 3): retrieve every exercise in a given category.
-    IReadOnlyList<Exercise> FindByCategory(string category);
+    // A hand-written LINQ query — see the phase-06 README for why there's no
+    // alternative to writing this by hand in this ecosystem.
+    Task<IReadOnlyList<Exercise>> FindByCategoryAsync(string category);
 }
