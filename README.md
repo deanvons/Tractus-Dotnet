@@ -331,9 +331,11 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-The console output is the same as `phase-05`'s. Every repository call now runs through
+The console output is the same as `phase-05`'s — same catalogue, same sessions, same
+cascade-delete check, same category lookup. Every repository call now runs through
 `async`/`await` and, for shared CRUD, through `EfRepository<T>` — none of that is visible
-in what gets printed, only in the code that produces it.
+in what gets printed, only in the code that produces it. If you diff this phase's output
+against `phase-05`'s, the only differences should be the randomly-generated `Guid`s.
 
 ```
 dotnet test
