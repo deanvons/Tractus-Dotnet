@@ -5,7 +5,7 @@ namespace Tractus.Tests.Domain;
 public class SessionEntryTests
 {
     private static Exercise SampleExercise() =>
-        new(Guid.NewGuid(), "Half Kneel Press", "Vertical Push", "Press", "Shoulders");
+        new(Guid.NewGuid(), "Half Kneel Press", "Vertical Push", "Press", "Shoulders", MovementPredictability.Controlled);
 
     [Fact]
     public void Constructor_SetsReadonlyAndMutableFields()

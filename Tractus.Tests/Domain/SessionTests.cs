@@ -6,7 +6,7 @@ public class SessionTests
 {
     private static SessionEntry SampleEntry() =>
         new(Guid.NewGuid(),
-            new Exercise(Guid.NewGuid(), "Trap Bar Deadlift", "Hinge Power", "Hinge", "Posterior Chain"),
+            new Exercise(Guid.NewGuid(), "Trap Bar Deadlift", "Hinge Power", "Hinge", "Posterior Chain", MovementPredictability.Controlled),
             Mode.SetRep, Laterality.Bilateral,
             done: false, sets: 5, reps: 3, resistance: 100, resistanceUnit: "kg",
             distanceM: 0, timeMin: 0);

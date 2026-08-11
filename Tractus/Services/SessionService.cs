@@ -1,0 +1,88 @@
+using Tractus.Domain;
+using Tractus.Persistence;
+
+namespace Tractus.Services;
+
+/* Depends on BOTH ISessionRepository and IExerciseRepository — the concrete reason is
+ * AddEntryToSessionAsync(), which genuinely needs both entities. ExerciseService never
+ * needs to know Session exists; SessionService can't avoid knowing Exercise exists,
+ * because the operation it's responsible for spans both. */
+public class SessionService : ISessionService
+{
+    private readonly ISessionRepository sessionRepository;
+    private readonly IExerciseRepository exerciseRepository;
+
+    public SessionService(ISessionRepository sessionRepository, IExerciseRepository exerciseRepository)
+    {
+        this.sessionRepository = sessionRepository;
+        this.exerciseRepository = exerciseRepository;
+    }
+
+    public Task<IReadOnlyList<Session>> GetAllAsync() => sessionRepository.GetAllAsync();
+
+    public Task AddAsync(Session session) => sessionRepository.AddAsync(session);
+
+    public Task<int> CountAsync() => sessionRepository.CountAsync();
+
+    public void Delete(Session session) => sessionRepository.Delete(session);
+
+    public Task<int> CountEntriesForSessionAsync(Guid sessionId) =>
+        sessionRepository.CountEntriesForSessionAsync(sessionId);
+
+    /* The cross-entity operation no single repository could implement: load the session,
+     * load the exercise, build a SessionEntry referencing both, attach it, save. This is
+     * exactly the kind of coordination a service layer exists for. */
+    public async Task AddEntryToSessionAsync(Guid sessionId, Guid exerciseId, Mode mode, Laterality laterality,
+        int sets, int reps, double resistance, string resistanceUnit, double distanceM, double timeMin)
+    {
+        var session = await sessionRepository.GetByIdAsync(sessionId);
+        if (session is null)
+        {
+            throw new InvalidOperationException($"No session found with id {sessionId}.");
+        }
+
+        var exercise = await exerciseRepository.GetByIdAsync(exerciseId);
+        if (exercise is null)
+        {
+            throw new InvalidOperationException($"No exercise found with id {exerciseId}.");
+        }
+
+        var entry = new SessionEntry(Guid.NewGuid(), exercise, mode, laterality,
+            done: false, sets, reps, resistance, resistanceUnit, distanceM, timeMin);
+
+        session.AddEntry(entry);
+        sessionRepository.Update(session);
+    }
+
+    /* Pure function — no repository call at all. Derives a risk level from data already
+     * in hand: an entry's own Laterality, and its Exercise's MovementPredictability.
+     * Mirrors the Java branch's ExerciseService.computeSiRisk(), adapted to where this
+     * port's Laterality actually lives — see the phase-07 README and review-flags.md. */
+    public SiRiskLevel ComputeSiRisk(SessionEntry entry)
+    {
+        if (entry.Exercise.MovementPredictability == MovementPredictability.Unpredictable)
+        {
+            return SiRiskLevel.High;
+        }
+
+        return entry.Laterality switch
+        {
+            Laterality.Bilateral => entry.Exercise.MovementPredictability == MovementPredictability.Dynamic
+                ? SiRiskLevel.LowMedium
+                : SiRiskLevel.Low,
+            Laterality.Left or Laterality.Right => entry.Exercise.MovementPredictability == MovementPredictability.Dynamic
+                ? SiRiskLevel.MediumHigh
+                : SiRiskLevel.Medium,
+            _ => SiRiskLevel.Low,
+        };
+    }
+
+    /* Also a pure function — sums Resistance across every entry in the session whose
+     * Exercise.Category is "Anti-Rotation / SI". Mirrors the Java branch's
+     * sessionTrunkLoad derivation: the load a session places specifically on
+     * trunk/anti-rotation capacity, distinct from total volume. */
+    public double ComputeSessionTrunkLoad(Session session) =>
+        session.Entries
+            .Where(entry => entry.Exercise.Category == "Anti-Rotation / SI")
+            .Sum(entry => entry.Resistance);
+}

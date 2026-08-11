@@ -48,13 +48,22 @@ public class Exercise
     [MaxLength(100)]
     public string PrimaryMuscle { get; private set; } = null!;
 
-    public Exercise(Guid id, string name, string category, string movementPattern, string primaryMuscle)
+    /* NOTE: added in phase-07 — a catalogue-level attribute, unlike SessionEntry's
+     * Laterality (which is a per-use choice, not fixed per exercise). Feeds into
+     * SessionService.ComputeSiRisk() alongside a SessionEntry's own Laterality. This is
+     * the public constructor's first parameter-list change since phase-01; every
+     * existing call site needed an explicit value — there was no sensible default. */
+    public MovementPredictability MovementPredictability { get; private set; }
+
+    public Exercise(Guid id, string name, string category, string movementPattern,
+        string primaryMuscle, MovementPredictability movementPredictability)
     {
         Id = id;
         Name = name;
         Category = category;
         MovementPattern = movementPattern;
         PrimaryMuscle = primaryMuscle;
+        MovementPredictability = movementPredictability;
     }
 
     // NOTE: EF Core materialization constructor — reflection can set private-set
@@ -72,5 +81,5 @@ public class Exercise
     }
 
     public override string ToString() =>
-        $"Exercise{{Id={Id}, Name='{Name}', Category='{Category}', MovementPattern='{MovementPattern}', PrimaryMuscle='{PrimaryMuscle}'}}";
+        $"Exercise{{Id={Id}, Name='{Name}', Category='{Category}', MovementPattern='{MovementPattern}', PrimaryMuscle='{PrimaryMuscle}', MovementPredictability={MovementPredictability}}}";
 }
