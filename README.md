@@ -304,6 +304,11 @@ Unlike every previous phase, this one needs Postgres running — `dotnet test` e
 the domain unit tests only (no database dependency there), but running the app itself now
 does require it.
 
+Every command on this page, and every endpoint from `phase-08`, was run against this exact
+branch and a real local Postgres instance while it was being built — including
+`dotnet ef migrations add InitialCreate` and `dotnet ef database update`, both against a
+genuinely empty `Tractus-Dotnet` database.
+
 ---
 
 ## ✏️ Challenges for students
