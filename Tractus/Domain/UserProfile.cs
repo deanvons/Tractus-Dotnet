@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Tractus.Domain;
 
 /* Represents the training profile of a Tractus user.
@@ -10,37 +12,46 @@ namespace Tractus.Domain;
  *
  * Future fields on this class (not added here because the feature that needs them
  * hasn't been introduced yet): trunk-load tracking, SI-joint management flags, injury
- * flags. */
+ * flags.
+ *
+ * NOTE (phase-10): now a real EF Core entity. Its relationship to User is required (a
+ * profile without a user makes no sense); its relationship to Session is optional, same
+ * reasoning as TrainingWeek's — see TractusDbContext.OnModelCreating() and the phase-10
+ * README. */
 public class UserProfile
 {
-    // Id and User are readonly — the identity of a profile and who it belongs to never
-    // change after creation.
-    private readonly Guid id;
-    private readonly User user;
+    // Id and User are private-set auto-properties — see the phase-05 README for why
+    // phase-01's readonly fields became this shape instead.
+    [Key]
+    public Guid Id { get; private set; }
 
-    /* Sessions is readonly — the list reference never changes — but sessions are added
-     * via AddSession(). Exposing it as IReadOnlyList<Session> through the Sessions
-     * property prevents external mutation, same pattern as Session.Entries above. */
-    private readonly List<Session> sessions;
+    public User User { get; private set; } = null!;
+
+    /* sessions is the backing field EF Core populates directly for the Sessions
+     * navigation — same pattern as Session.entries and TrainingWeek.sessions. */
+    private readonly List<Session> sessions = new();
 
     public UserProfile(Guid id, User user, string displayName)
     {
-        this.id = id;
-        this.user = user;
+        Id = id;
+        User = user;
         DisplayName = displayName;
-        sessions = new List<Session>();
+    }
+
+    // NOTE: EF Core materialization constructor.
+    private UserProfile()
+    {
     }
 
     public void AddSession(Session session) => sessions.Add(session);
 
-    public Guid Id => id;
-    public User User => user;
-
     // DisplayName is a plain mutable auto-property — an athlete may update it.
-    public string DisplayName { get; set; }
+    [Required]
+    [MaxLength(100)]
+    public string DisplayName { get; set; } = null!;
 
     public IReadOnlyList<Session> Sessions => sessions.AsReadOnly();
 
     public override string ToString() =>
-        $"UserProfile{{DisplayName='{DisplayName}', User={user.Username}, Sessions={sessions.Count}}}";
+        $"UserProfile{{DisplayName='{DisplayName}', User={User.Username}, Sessions={sessions.Count}}}";
 }

@@ -25,6 +25,8 @@ public class TractusDbContext : DbContext
     // See the phase-10 README.
     public DbSet<User> Users => Set<User>();
 
+    public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         /* Session -> SessionEntry: one-to-many, with a shadow "SessionId" foreign key
@@ -71,6 +73,33 @@ public class TractusDbContext : DbContext
 
         modelBuilder.Entity<TrainingWeek>()
             .Navigation(week => week.Sessions)
+            .HasField("sessions")
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        /* NOTE (phase-10): UserProfile -> User: required one-to-one, with a shadow
+         * "UserId" foreign key on UserProfile. A profile without a user makes no sense,
+         * so this stays required (and defaults to cascade delete — deleting a User
+         * deletes its UserProfile too, unlike the optional relationships below). There's
+         * no User.Profile navigation property — WithOne() with no argument declares the
+         * inverse side exists without requiring a C# property for it, the direct
+         * analog of JPA's mappedBy pointing at a side that has no matching field. */
+        modelBuilder.Entity<UserProfile>()
+            .HasOne(profile => profile.User)
+            .WithOne()
+            .HasForeignKey<UserProfile>("UserId")
+            .IsRequired();
+
+        /* UserProfile -> Session: one-to-many, with a shadow "UserProfileId" foreign
+         * key on Session. Same optional/SetNull reasoning as TrainingWeek -> Session
+         * above — every existing Session row predates this relationship too. */
+        modelBuilder.Entity<UserProfile>()
+            .HasMany(profile => profile.Sessions)
+            .WithOne()
+            .HasForeignKey("UserProfileId")
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<UserProfile>()
+            .Navigation(profile => profile.Sessions)
             .HasField("sessions")
             .UsePropertyAccessMode(PropertyAccessMode.Field);
     }

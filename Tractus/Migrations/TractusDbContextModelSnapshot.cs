@@ -68,9 +68,14 @@ namespace Tractus.Migrations
                     b.Property<Guid?>("TrainingWeekId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("UserProfileId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("TrainingWeekId");
+
+                    b.HasIndex("UserProfileId");
 
                     b.ToTable("Sessions");
                 });
@@ -162,11 +167,38 @@ namespace Tractus.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("Tractus.Domain.UserProfile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("UserProfiles");
+                });
+
             modelBuilder.Entity("Tractus.Domain.Session", b =>
                 {
                     b.HasOne("Tractus.Domain.TrainingWeek", null)
                         .WithMany("Sessions")
                         .HasForeignKey("TrainingWeekId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Tractus.Domain.UserProfile", null)
+                        .WithMany("Sessions")
+                        .HasForeignKey("UserProfileId")
                         .OnDelete(DeleteBehavior.SetNull);
                 });
 
@@ -186,12 +218,28 @@ namespace Tractus.Migrations
                     b.Navigation("Exercise");
                 });
 
+            modelBuilder.Entity("Tractus.Domain.UserProfile", b =>
+                {
+                    b.HasOne("Tractus.Domain.User", "User")
+                        .WithOne()
+                        .HasForeignKey("Tractus.Domain.UserProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Tractus.Domain.Session", b =>
                 {
                     b.Navigation("Entries");
                 });
 
             modelBuilder.Entity("Tractus.Domain.TrainingWeek", b =>
+                {
+                    b.Navigation("Sessions");
+                });
+
+            modelBuilder.Entity("Tractus.Domain.UserProfile", b =>
                 {
                     b.Navigation("Sessions");
                 });
