@@ -1,17 +1,18 @@
 # Tractus.NET
 
-> **Phase 07 — Service Layer and Three-Layer Architecture** | Tractus.NET · Web Dev Bootcamp
+> **Phase 08 — MVC Controllers and DTOs** | Tractus.NET · Web Dev Bootcamp
 
-Gives business logic a home. Until now, it had nowhere to live except the console harness
-directly — this branch inserts a service layer between `DomainWiringDemo` and the
-repositories, and the console harness stops touching a repository at all.
+Replaces `DomainWiringDemo` — a console harness only this process could ever call — with a
+real HTTP API. The service and repository layers underneath don't change at all.
 
-Every operation so far has been pure data access — get, add, update, delete, filter. Nothing
-in this repo has needed to combine two entities, derive a value from existing data, or
-validate an input before it reaches the database. That's about to change: adding an entry to
-a session means loading the session, loading the exercise, wiring them together, and saving
-— three steps across two entities, and nowhere sensible to put that logic except somewhere
-new. This branch is that somewhere.
+Every phase since `phase-07` has built toward this moment: `ExerciseService` and
+`SessionService` are correct, tested by running them, and reachable only from in-process
+code. This branch deletes the console harness and adds `ExerciseController`/
+`SessionController` in its place — the same services, called from HTTP instead of from
+`Program.cs`. Two problems arrive alongside the HTTP layer, and this branch solves both:
+returning EF Core entities directly would leak persistence shape into the wire contract, and
+`SiRisk` — a value that must never be stored — needs somewhere to live in a response that
+isn't the entity or the database.
 
 ---
 
@@ -25,7 +26,6 @@ new. This branch is that somewhere.
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
-- [What this phase revealed](#-what-this-phase-revealed)
 - [Running this branch](#-running-this-branch)
 - [Challenges for students](#-challenges-for-students)
 - [Thought pieces for the next branch](#-thought-pieces-for-the-next-branch)
@@ -43,8 +43,8 @@ new. This branch is that somewhere.
 | `phase-04_persistence_di-container-registration` | Built-in DI container, `AddScoped`, constructor injection | DI container |
 | `phase-05_orm_efcore-entities-dbcontext` | EF Core entities, `DbContext`, Data Annotations + Fluent API | ORM |
 | `phase-06_orm_generic-repository-base` | Generic `IRepository<T>` / `EfRepository<T>` base | Generic repository |
-| `📌 phase-07_architecture_service-layer-console` | **current phase** — Service layer, three-tier architecture | Service layer |
-| `phase-08_api_controllers-dtos` | MVC controllers, DTOs, Mapster, validation | REST API |
+| `phase-07_architecture_service-layer-console` | Service layer, three-tier architecture | Service layer |
+| `📌 phase-08_api_controllers-dtos` | **current phase** — MVC controllers, DTOs, Mapster, validation | REST API |
 | `phase-09_api_swagger-postgres` | Swashbuckle/Swagger UI, Postgres via Npgsql, EF Core Migrations | API docs + migrations |
 | `phase-10_domain_remaining-entities` | `TrainingWeek`, `User`, `UserProfile` promoted to EF Core entities | Persistence completeness |
 | `phase-11_api_remaining-model-endpoints` | Full vertical slice for `User`, `UserProfile`, `TrainingWeek` | API completeness |
@@ -59,7 +59,7 @@ new. This branch is that somewhere.
 
 ### How challenges work
 
-Additive challenges from `phase-06` are solved in the first commit of this branch — look
+Additive challenges from `phase-07` are solved in the first commit of this branch — look
 for the `SOLUTION:` commit at the top of this branch's git history.
 
 ```bash
@@ -67,163 +67,183 @@ git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — should `Update`/`Delete` be async too?
+### Challenge 1 — should `Update`/`Delete` be async
 
-There's a real argument for it: both genuinely call `Context.SaveChanges()`, a database
-write, synchronously. Making them async (`UpdateAsync`, `DeleteAsync`, calling
-`SaveChangesAsync()`) would make the interface consistent — every method that touches the
-database would be async, no exceptions. What holds this branch back from doing it: `Update`
-and `Delete`'s *first* step (marking an already-tracked entity as `Modified`/`Deleted`) is
-genuinely synchronous, in-memory work — only the `SaveChanges()` call at the end is I/O. The
-asymmetry is honest about that distinction; making everything uniformly async would hide it.
-Reasonable teams land on either side of this one.
+Answered back in `phase-06`'s Solutions section — the same reasoning carries forward
+unchanged: a real argument exists for consistency, but the synchronous half of the call
+(marking tracked state) is genuinely synchronous work, and the asymmetry is honest about
+that rather than hiding it.
 
-### Challenge 2 — why `ExerciseRepository` needs no override
+### Challenge 2 — why `SessionService` needs two repositories
 
-`Exercise` has no relationships to eagerly load — every one of its properties is a scalar
-(`Guid`, `string`, an enum from `phase-07` onward). `Session` has `Entries`, a collection
-that requires `.Include()` to avoid coming back empty. The generic base's default
-`GetAllAsync()` is sufficient for any entity with no navigation properties to load;
-`Exercise` is exactly that, and `Session` isn't.
+`AddEntryToSessionAsync()` (and, since this branch's `SOLUTION` commit,
+`RemoveEntryFromSessionAsync()`) both need to resolve an `Exercise` by id as well as a
+`Session` — an entry can't be built or matched without knowing which exercise it
+references. `ExerciseService` never needs to construct or inspect a `Session`, so it never
+needs `ISessionRepository`. The dependency exists exactly where the cross-entity logic
+does, and nowhere else.
 
-### Challenge 3 — `FindByMovementPatternAsync`
+### Challenge 4 — could `ComputeSiRisk()` be `static`
 
-Solved in this branch's `SOLUTION:` commit, at the repository level — see
-`IExerciseRepository.cs`/`ExerciseRepository.cs`. It isn't called directly from
-`DomainWiringDemo`, though: this phase retires all direct repository access from the
-console harness (see below), so it's demonstrated through `ExerciseService` instead, once
-that exists.
+Yes, mechanically — it never touches `this.sessionRepository` or
+`this.exerciseRepository`, only its `SessionEntry` parameter. Making it `static` would
+signal that clearly: "this doesn't depend on any instance state, ever." What you'd lose is
+interface conformance — `ISessionService.ComputeSiRisk()` is part of the service contract
+callers depend on, and a `static` method can't satisfy an interface member. Keeping it an
+instance method costs nothing here and keeps `SessionService` the one place callers look
+for every session-related operation, derived or not.
 
-### Challenge 5 — `GetByIdAsync()` returning `null`
+### Challenge 3 — `RemoveEntryFromSessionAsync()`
 
-Already resolved, as it turns out — `ExerciseRepository.UpdateCategoryAsync()` was written
-against the inherited `GetByIdAsync()` from the start in `phase-06`, with an explicit
-`InvalidOperationException` when the id doesn't resolve to a row. Worth calling out
-directly: that's the same decision this challenge asks you to make explicitly — a missing
-id is treated as a caller error, loud and immediate, not a silent no-op.
+### Challenge 5 — `SummarizeSiRiskAsync()`
+
+Both solved in code — see `Session.RemoveEntry()`, `ISessionRepository.RemoveEntryAsync()`,
+and `SessionService.SummarizeSiRiskAsync()` in this branch's `SOLUTION:` commit.
+
+### Thought piece — reaching the service layer from outside the process
+
+This entire branch is the answer.
 
 ---
 
 ## 💡 Why we made this decision
 
-**This is plumbing. The service layer is where business rules live, not where they get
-smuggled into whatever layer is closest at hand.** Before this branch,
-`DomainWiringDemo` called repositories directly — data access and "what this app actually
-does" were the same code. That works while every operation is a single CRUD call. It stops
-working the moment an operation needs two repositories, or needs to derive a value, or
-needs to reject bad input before it reaches the database — exactly what
-`SessionService.AddEntryToSessionAsync()` and `ComputeSiRisk()` need to do in this branch.
+**This is plumbing. Controllers are automating tedious repetition — parsing HTTP into
+method calls, and method results back into HTTP.** Without `[ApiController]`,
+`ExerciseController` would need to parse the request body itself, validate it by hand, and
+serialize the response — exactly the boilerplate `[ApiController]`, model binding, and
+automatic JSON serialization remove. `DomainWiringDemo` called `exerciseService.GetAllAsync()`
+directly; `ExerciseController.GetAll()` calls the exact same method. The controller's entire
+job is translating HTTP into that call and the result back into HTTP — nothing else.
 
-**`AddEntryToSessionAsync()` is the cross-entity operation this whole phase is built
-around.** Adding an entry to a session means: load the session, load the exercise, build a
-`SessionEntry` that references both, attach it to the session, save. No single repository
-can do that — `ISessionRepository` doesn't know about `Exercise`, and `IExerciseRepository`
-doesn't know about `Session`. `SessionService` depends on *both* repositories precisely
-because this operation genuinely spans both entities. That's what a service layer is for:
-coordination a single repository structurally cannot do.
+**Never return an entity directly from a controller.** If `GetAll()` returned
+`IReadOnlyList<Exercise>` straight from `IExerciseService`, every EF Core mapping
+decision — a renamed column, a new shadow property, a changed relationship — would leak
+directly into the API's wire contract, because the wire contract *would be* the persistence
+shape. `ExerciseResponse` exists so the two can change independently: the database schema is
+free to evolve without breaking every client of this API, and the API contract is free to
+shape itself around what a caller actually needs, not what a table happens to look like.
 
-**`SiRisk` belongs here, not on the entity and not in the repository.** `ComputeSiRisk()`
-derives a risk level from a `SessionEntry`'s `Laterality` and its `Exercise`'s
-`MovementPredictability` — a piece of domain knowledge about injury risk, not a stored
-fact. It's never written to the database and never stored on `SessionEntry` itself; it's
-computed fresh, every time, from data that's already there. If you've worked through the
-Java branch, note that it computes `siRisk` per-`Exercise`, from fields that live directly
-on `Exercise` there — this port computes it per-`SessionEntry` instead, using the entry's
-own `Laterality`, because that's where `Laterality` has lived in this domain since
-`phase-01` (a session-specific choice, not a fixed catalogue attribute). Same domain
-knowledge, applied at the point in this port's model where the underlying data actually
-lives.
+**`SiRisk` belongs on the response DTO — not the entity, not the database — because that's
+the only place it's actually the right shape for.** `SessionService.ComputeSiRisk()` derives
+it from a `SessionEntry`'s `Laterality` and its `Exercise.MovementPredictability`, entirely
+at read time. `SessionEntryResponse.SiRisk` carries that computed value out to the caller;
+`SessionEntry` itself never gains a `SiRisk` property, and no migration will ever add a
+`si_risk` column. If you've worked through the Java branch, note it computes `siRisk`
+per-`Exercise` and exposes it on `ExerciseResponse` instead — this port's `Laterality` has
+lived on `SessionEntry` since `phase-01`, so `SiRisk` is exposed on `SessionEntryResponse`
+here. Same principle, applied at the layer where this port's data actually lives — see
+`phase-07`'s README and `review-flags.md` for the full history of that choice.
 
-**Dependency direction only ever points one way.** Presentation (`DomainWiringDemo`) depends
-on services. Services depend on repositories. Repositories depend on `TractusDbContext`.
-Nothing flows back up — a repository has never heard of `DomainWiringDemo`, and after this
-branch, `DomainWiringDemo` has never heard of a repository either.
+**Hand-rolled mapping first, Mapster second — so the automation is never a black box.**
+This branch's first `FEAT:` commit writes `ToResponse()`/`ToEntity()` as ordinary static
+extension methods — field-by-field copying, visible in full. A second commit replaces them
+with Mapster's `.Adapt<T>()` calls, configured once at startup. The manual version stays in
+git history on purpose: it's what `.Adapt<T>()` is doing on your behalf, in exactly the
+amount of code it would take to write by hand.
+
+**`[ApiController]` validates automatically — Spring makes you ask for it.** If you've
+worked through the Java branch, `@Valid` has to be written explicitly on every
+`@RequestBody` parameter that needs validating, or Bean Validation never runs. ASP.NET
+Core's `[ApiController]` attribute, applied once per controller class, makes model
+validation automatic for every action in that controller — an invalid `ExerciseRequest`
+never reaches `Create()`'s body at all; the framework returns `400 Bad Request` before your
+code runs. This is one of the few places in this repo where the .NET side does *less* work
+in the method itself, not more — worth noticing precisely because most of this repo's
+divergences run the other way.
 
 ```mermaid
 flowchart LR
-    Demo["DomainWiringDemo\n(presentation)"] --> ExSvc["IExerciseService"]
-    Demo --> SeSvc["ISessionService"]
-    ExSvc -.implemented by.-> ExSvcImpl["ExerciseService"]
-    SeSvc -.implemented by.-> SeSvcImpl["SessionService"]
-    ExSvcImpl --> ExRepo["IExerciseRepository"]
-    SeSvcImpl --> ExRepo
-    SeSvcImpl --> SeRepo["ISessionRepository"]
-    ExRepo -.implemented by.-> ExRepoImpl["ExerciseRepository"]
-    SeRepo -.implemented by.-> SeRepoImpl["SessionRepository"]
-    ExRepoImpl --> Ctx["TractusDbContext"]
-    SeRepoImpl --> Ctx
+    Client(["HTTP client"]) -->|"POST /Exercise"| Controller["ExerciseController"]
+    Controller -->|"invalid → 400, automatic"| ModelBinding["[ApiController] model validation"]
+    Controller -->|"valid"| Mapper["ExerciseRequest → Exercise\n(Mapster)"]
+    Mapper --> Service["IExerciseService"]
+    Service --> Repo["IExerciseRepository"]
+    Repo --> DB[(SQLite)]
+    Service -->|"Exercise"| ResponseMapper["Exercise → ExerciseResponse\n(Mapster)"]
+    ResponseMapper -->|"201 Created"| Client
 ```
-
-**No `[Transactional]`-equivalent needed for the common case.** If you've worked through
-the Java branch, Spring's `@Transactional` is something you reach for explicitly, often per
-method, to define a transaction boundary. EF Core's `SaveChangesAsync()` is implicitly
-transactional for a single call — every change tracked since the last save commits or rolls
-back together, automatically. `SessionService.AddEntryToSessionAsync()` doesn't need any
-transaction attribute or explicit `BeginTransaction()` call for this reason. An explicit
-`IDbContextTransaction` only becomes necessary when an operation needs multiple separate
-`SaveChanges()` calls to succeed or fail as one unit — a scenario this repo doesn't hit yet.
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- Add [`Tractus/Domain/MovementPredictability.cs`](Tractus/Domain/MovementPredictability.cs)
-  (`Controlled`, `Dynamic`, `Unpredictable`) and
-  [`SiRiskLevel.cs`](Tractus/Domain/SiRiskLevel.cs) (`Low`, `LowMedium`, `Medium`,
-  `MediumHigh`, `High`) — two new enums, plus a `MovementPredictability` property on
-  `Exercise`.
-- Add [`Tractus/Services/IExerciseService.cs`](Tractus/Services/IExerciseService.cs) /
-  [`ExerciseService.cs`](Tractus/Services/ExerciseService.cs) — wraps
-  `IExerciseRepository`, adding input validation (a blank category or movement pattern is
-  rejected before it reaches the repository) that has no home in the repository layer.
-- Add [`Tractus/Services/ISessionService.cs`](Tractus/Services/ISessionService.cs) /
-  [`SessionService.cs`](Tractus/Services/SessionService.cs) — wraps *both*
-  `ISessionRepository` and `IExerciseRepository`, adding `AddEntryToSessionAsync()` (the
-  cross-entity operation) and two derived-field computations, `ComputeSiRisk()` and
-  `ComputeSessionTrunkLoad()`.
-- Register both services as `AddScoped` in `Program.cs` — no attribute equivalent to
-  `[Service]` needed, same explicit-registration pattern from `phase-04`.
-- Refactor `DomainWiringDemo` to depend on `IExerciseService`/`ISessionService` exclusively
-  — every direct repository call it used to make is now a service call instead.
+- Add request/response DTOs as C# `record` types:
+  [`ExerciseRequest`](Tractus/Dtos/ExerciseRequest.cs) /
+  [`ExerciseResponse`](Tractus/Dtos/ExerciseResponse.cs),
+  [`SessionRequest`](Tractus/Dtos/SessionRequest.cs) /
+  [`SessionResponse`](Tractus/Dtos/SessionResponse.cs),
+  [`SessionEntryRequest`](Tractus/Dtos/SessionEntryRequest.cs) /
+  [`SessionEntryResponse`](Tractus/Dtos/SessionEntryResponse.cs), and
+  [`MarkDoneRequest`](Tractus/Dtos/MarkDoneRequest.cs) — annotated with Data Annotation
+  validation constraints (`[Required]`, `[Range]`).
+- Add hand-rolled mapping extension methods first (one `FEAT:` commit), then replace them
+  with Mapster-generated mapping (a second `FEAT:` commit) — the manual version stays
+  visible in git history.
+- Add [`ExerciseController`](Tractus/Controllers/ExerciseController.cs) — `GET /Exercise`
+  (with optional `category`/`movementPattern` query filters), `GET /Exercise/{id}`,
+  `POST /Exercise`, `DELETE /Exercise/{id}`.
+- Add [`SessionController`](Tractus/Controllers/SessionController.cs) — `GET /Session`,
+  `GET /Session/{id}`, `POST /Session`, `POST /Session/{id}/entries`,
+  `PATCH /Session/{sessionId}/entries/{entryId}/done`, `DELETE /Session/{id}`.
+- Add a global exception handler translating service-layer `InvalidOperationException`
+  ("not found") into `404` and `ArgumentException` (blank input) into `400`, instead of an
+  unhandled `500`.
+- Delete `DomainWiringDemo.cs` and `CatalogueSummary.cs`/`ICatalogueSummary.cs` — the
+  console harness's entire reason for existing was standing in for an HTTP layer that now
+  exists for real.
 
 ---
 
 ## 🏆 The abstraction we earned
 
-> `DomainWiringDemo` → service → repository → database. When REST controllers replace the
-> console harness in `phase-08`, they'll slot in exactly where `DomainWiringDemo` is now —
-> the service and repository layers underneath don't change at all, because the console
-> harness was never anything more than one particular caller of the service layer. The
-> cost is real: a simple save now crosses two layers instead of one, and this branch adds
-> four new files for logic that could, today, still fit in `DomainWiringDemo` directly. The
-> payoff isn't visible yet — it shows up the moment a second caller (a controller) needs the
-> exact same business logic the console harness already has, with zero duplication.
+> Deleting the console harness required zero changes to `ExerciseService`,
+> `SessionService`, `ExerciseRepository`, `SessionRepository`, or `TractusDbContext`. Every
+> one of those classes is exactly as it was at the end of `phase-07`. The HTTP layer slotted
+> in at precisely the seam the service layer was built to support — that's the payoff
+> `phase-07`'s README promised and this branch collects. The cost is real: this branch adds
+> seven DTO files, two mapper commits, two controllers, and a global exception handler for
+> logic that `DomainWiringDemo` expressed in a fraction of the code. That cost buys
+> something `DomainWiringDemo` structurally couldn't: any HTTP client, not just this one
+> process, can now reach this application.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Describe** the role of a service layer in a three-tier architecture — the layer where
-  business rules, validation, and cross-entity coordination live, distinct from both
-  storage and presentation.
-- **Explain** why business logic shouldn't live in the persistence layer (a repository has
-  no business context, only data-access concerns) or the presentation layer (a console
-  harness or controller should orchestrate calls, not contain the rules).
+- **Explain** why returning EF Core entities directly from controllers is problematic —
+  persistence shape and wire contract become the same thing, coupling them permanently.
+- **Discuss** why `SiRisk` belongs on a response DTO, computed in the service, never on the
+  entity or in the database.
+- **Contrast** ASP.NET Core's automatic `[ApiController]` model validation (no explicit
+  call needed) against Spring's explicit `@Valid` parameter annotation.
 
 ### Apply
-- **Construct** a service class encapsulating business logic, including derived-field
-  computation — `SessionService.ComputeSiRisk()` and `ComputeSessionTrunkLoad()`, mirroring
-  the Java domain's `siRisk` and `sessionTrunkLoad` derivations.
-- **Demonstrate** repositories being used exclusively from within services, never from the
-  presentation layer — `DomainWiringDemo` has no repository dependency anywhere after this
-  branch.
-- **Refactor** the console harness to delegate all logic to services.
+- **Construct** a REST controller with `GET`, `POST`, and `PATCH` actions —
+  `SessionController` has all three.
+- **Demonstrate** `[FromRoute]`/`[FromBody]`/`[FromQuery]` binding — route ids, request
+  bodies, and `ExerciseController`'s optional query-string filters, respectively.
+- **Annotate** request DTOs with Data Annotation validation constraints; rely on
+  `[ApiController]`'s automatic `400` response for invalid models.
+- **Return** `ActionResult<T>`/`IActionResult` to control status codes and response shape
+  explicitly where the automatic behavior isn't enough — `201 Created` on `POST`,
+  `404 Not Found` when a lookup misses.
 
 ### Analyze
-- **Map** the dependency direction: presentation → service → repository, nothing flows
-  upward — see the diagram above, and confirm it by tracing `DomainWiringDemo`'s
-  constructor parameters against `SessionService`'s.
+- **Map** the full request lifecycle: HTTP request → controller → service → repository →
+  response DTO — and identify which layers changed when the console harness was replaced
+  (controllers and DTOs, new) versus which didn't (service, repository, `DbContext`,
+  unchanged since `phase-07`).
+
+### Evaluate
+- **Justify** using `PATCH`, not `PUT`, for `/Session/{sessionId}/entries/{entryId}/done`.
+  `PUT` implies replacing the entire resource; marking an entry done changes one field on
+  an entry that already fully exists. `PATCH` is the verb for a partial update — and the
+  request body (`MarkDoneRequest { bool Done }`) only carries the one field actually
+  changing, matching the verb's intent.
+- **Assess** `ExerciseController`'s and `SessionController`'s routes against REST naming
+  conventions — see Challenge 1 below for the concrete case worth arguing about.
 
 ---
 
@@ -231,69 +251,43 @@ transaction attribute or explicit `BeginTransaction()` call for this reason. An 
 
 | Concept | Plain English |
 |---|---|
-| **Service layer** | The middle tier of a three-layer architecture — business logic and coordination, sitting between presentation and persistence. |
-| **Cross-entity operation** | Business logic that genuinely needs more than one repository — `AddEntryToSessionAsync()` needs both `Session` and `Exercise`. |
-| **Derived value** | Data computed from what's already stored, never itself stored — `SiRisk`, computed fresh from `Laterality` and `MovementPredictability` every time it's asked for. |
-| **Implicit transaction** | EF Core's default: a single `SaveChangesAsync()` call is automatically all-or-nothing, with no attribute or explicit transaction object required. |
+| **DTO (Data Transfer Object)** | A type whose only job is describing a request or response shape — decoupled from the entity, free to include or omit fields the entity doesn't have. |
+| **Model binding** | ASP.NET Core's automatic translation of an HTTP request (route segments, query string, body) into method parameters — `[FromRoute]`, `[FromQuery]`, `[FromBody]`. |
+| **Automatic model validation** | `[ApiController]`'s built-in behavior: an invalid request body produces `400 Bad Request` before the action method body ever runs. |
+| **`ActionResult<T>`** | A return type letting an action either return a typed value (serialized `200 OK`) or an explicit status code (`NotFound()`, `CreatedAtAction()`) from the same method. |
+| **Global exception handler** | One place translating exceptions thrown anywhere in the request pipeline into consistent HTTP responses, instead of leaking a raw `500` and a stack trace. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Services/ExerciseService.cs`](Tractus/Services/ExerciseService.cs)**
-Most methods are one-line pass-throughs to `IExerciseRepository` — that's expected, not a
-sign this layer is pointless. `FindByCategoryAsync`/`FindByMovementPatternAsync` add a
-blank-input check before delegating; that check has no natural home in the repository
-(which shouldn't know what a "valid" category looks like) or the presentation layer (which
-shouldn't duplicate the rule every place it calls this method).
+**[`Tractus/Dtos/`](Tractus/Dtos/)**
+Every DTO is a `record` — value equality and an immutable shape for free, the same
+reasoning `phase-01` gave for not using classes for the domain model reversed: here,
+there's no OOP mechanics to see, just a wire-format shape, so the shortcut is exactly
+right. `ExerciseResponse` has no `SiRisk` field; `SessionEntryResponse` does — that split is
+the concrete answer to where this port's `SiRisk` lives.
 
-**[`Tractus/Services/SessionService.cs`](Tractus/Services/SessionService.cs)**
-`AddEntryToSessionAsync()` is the method this phase is about: it loads a `Session` and an
-`Exercise` from two different repositories, constructs a `SessionEntry`, wires it into the
-session via `Session.AddEntry()`, then persists it via `ISessionRepository.AddEntryAsync()`
-— logic no single repository could contain. `ComputeSiRisk()` and
-`ComputeSessionTrunkLoad()` are pure functions by contrast — no repository call in
-either — deriving a value from data already in hand: the first from a single entry's
-`Laterality` and `Exercise.MovementPredictability`, the second by summing `Resistance`
-across a session's `"Anti-Rotation / SI"` entries.
+**[`Tractus/Mapping/`](Tractus/Mapping/)**
+Compare the two commits in this branch's history: the hand-rolled `ToResponse()`/
+`ToEntity()` extension methods, then the Mapster configuration that replaces their bodies.
+`SiRisk` is set explicitly, after `.Adapt<T>()` runs, in both versions — no mapper,
+hand-rolled or generated, can derive a value that requires calling back into
+`SessionService`.
 
-**[`Tractus/Persistence/SessionRepository.cs`](Tractus/Persistence/SessionRepository.cs)**
-`AddEntryAsync()` is new in this phase, and it exists because of a real bug — see
-[What this phase revealed](#-what-this-phase-revealed) below. It's not `Update(session)`;
-read the comment on the method itself for why.
+**[`Tractus/Controllers/ExerciseController.cs`](Tractus/Controllers/ExerciseController.cs) and [`SessionController.cs`](Tractus/Controllers/SessionController.cs)**
+Every action is short: bind, call the service, map, return. No business logic anywhere in
+either file — if you find yourself writing an `if` that isn't about HTTP status codes,
+that logic belongs in a service instead.
 
-**[`Tractus/Domain/Exercise.cs`](Tractus/Domain/Exercise.cs)**
-Gained a `MovementPredictability` property — the public constructor's parameter list grew
-for the first time since `phase-01`. Every existing call site (`DomainWiringDemo`'s seed
-catalogue) needed an explicit value; there was no sensible default to fall back to
-silently.
+**[`Tractus/GlobalExceptionHandler.cs`](Tractus/GlobalExceptionHandler.cs)**
+One class, one job: catch what the service layer throws (`InvalidOperationException` for
+"not found," `ArgumentException` for blank input) and translate it into the right status
+code, in one place, instead of every action needing its own `try`/`catch`.
 
-**[`Tractus/DomainWiringDemo.cs`](Tractus/DomainWiringDemo.cs)**
-No `IExerciseRepository` or `ISessionRepository` anywhere in this file anymore — only
-`IExerciseService` and `ISessionService`. Compare its constructor to `phase-06`'s version:
-same shape, different dependencies, and that similarity is the point — swapping what a
-class depends on doesn't require rewriting how it's constructed.
-
----
-
-## 🔗 What this phase revealed
-
-> **LEARNING MOMENT:** `AddEntryToSessionAsync()`'s first working implementation used the
-> generic `Update(session)` inherited from `EfRepository<T>` to persist a new
-> `SessionEntry` just wired into an already-tracked `Session`'s `Entries` collection. It
-> threw `DbUpdateConcurrencyException: expected to affect 1 row(s), but actually affected
-> 0` — a real failure, not a hypothetical one, caught while building this branch.
-> `Update()` walks the entire reachable graph, and for any entity it finds *not yet
-> tracked* but *with an already-populated key* — exactly what a brand-new `SessionEntry`
-> looks like, since its `Guid` is generated client-side in the constructor, before EF Core
-> ever sees it — it has no way to distinguish "freshly created, needs an `INSERT`" from
-> "already exists, needs an `UPDATE`." It guessed `UPDATE`, and there was no row to update.
-> `SessionRepository.AddEntryAsync()` fixes this by adding the entry directly to its own
-> `DbSet<SessionEntry>`, which EF Core can only interpret as `Added` — no ambiguity, no
-> guessing. The general lesson: `Update()` is safe for an entity you loaded and mutated
-> directly; it's the wrong tool the moment a *new* entity is reachable from what you're
-> updating, and client-generated keys (as opposed to database-generated ones) are exactly
-> the case where EF Core can't tell the difference on its own.
+**[`Tractus/Program.cs`](Tractus/Program.cs)**
+`DomainWiringDemo` and `ICatalogueSummary`/`CatalogueSummary` are gone. `AddControllers()`
+was already here since `main` — this is the branch where it finally does something.
 
 ---
 
@@ -304,70 +298,65 @@ dotnet build
 dotnet run --project Tractus
 ```
 
-The output includes everything from `phase-06`, plus a new entry added to a session via
-`SessionService.AddEntryToSessionAsync()` after the fact, a `SiRisk` level printed for every
-entry in that session, and a trunk-load total for the session — all three computed fresh,
-never stored:
+With the app running, exercise it with any HTTP client:
 
+```bash
+curl -X POST http://localhost:5000/Exercise \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Goblet Squat","category":"Squat","movementPattern":"Squat","primaryMuscle":"Quadriceps","movementPredictability":"Controlled"}'
+
+curl http://localhost:5000/Exercise
+
+curl -X POST http://localhost:5000/Session \
+  -H "Content-Type: application/json" -d '{"date":"2026-01-15"}'
 ```
-SiRisk per entry in session ...:
-  Half Kneel Press       Laterality=Left      Predictability=Controlled    SiRisk=Medium
-  Trap Bar Deadlift      Laterality=Bilateral Predictability=Controlled    SiRisk=Low
-  Suitcase Carry         Laterality=Right     Predictability=Dynamic       SiRisk=MediumHigh
-  Chest Supported Row    Laterality=Bilateral Predictability=Controlled    SiRisk=Low
-  Pallof Press           Laterality=Right     Predictability=Controlled    SiRisk=Medium
-Session trunk load (sum of Resistance across 'Anti-Rotation / SI' entries): 24
-```
+
+(Port may differ — check the console output for `Now listening on:`.)
 
 ```
 dotnet test
 ```
 
-Still no external services required.
+Still no external services required — SQLite in-memory, unchanged since `phase-02`.
 
 ---
 
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-`ExerciseService.FindByCategoryAsync()` rejects a blank category before calling
-`IExerciseRepository.FindByCategoryAsync()`. Why does this check belong in the service and
-not in `ExerciseRepository` itself? What would go wrong, concretely, if the repository were
-the one enforcing it?
+`ExerciseController` uses `[Route("[controller]")]`, producing `/Exercise` (singular,
+capitalized) rather than the REST-conventional plural `/exercises`. Is this a real
+problem, or a cosmetic one? What would you need to change to get `/exercises` instead, and
+is there a reason a real team might prefer the `[controller]` token as-is?
 
 **Challenge 2 — Analytical**
-`SessionService`'s constructor takes both `ISessionRepository` and `IExerciseRepository`.
-`ExerciseService`'s constructor takes only `IExerciseRepository`. What specifically about
-`AddEntryToSessionAsync()` forces `SessionService` to depend on both, when
-`ExerciseService` never needs to know `Session` exists at all?
+`SessionController.AddEntry()` returns `201 Created` with the *session* in the body, not
+the newly created entry. What would you argue for or against returning the entry alone
+instead? Which is more useful to a caller that just added it?
 
 **Challenge 3 — Additive**
-Add a `RemoveEntryFromSessionAsync(Guid sessionId, Guid entryId)` method to
-`ISessionService`/`SessionService` — the inverse of `AddEntryToSessionAsync()`. You'll need
-to decide how to remove a single `SessionEntry` from a loaded `Session`'s `Entries`
-collection and persist that change; `Session` currently has no `RemoveEntry()` method, only
-`AddEntry()`.
+Add `PATCH /Exercise/{id}/category` to `ExerciseController`, using a new
+`ReclassifyRequest` DTO and the existing `IExerciseService.UpdateCategoryAsync()`. Return
+`200 OK` with the updated `ExerciseResponse`.
 
 **Challenge 4 — Analytical**
-`ComputeSiRisk()` takes a `SessionEntry` and returns a `SiRiskLevel` — it never touches a
-repository. Could it have been a `static` method instead of an instance method on
-`SessionService`? What would you gain or lose by making that change?
+`GlobalExceptionHandler` maps `InvalidOperationException` to `404`. What's the risk of a
+mapping this broad — could a *different* kind of bug accidentally produce a `404` instead
+of the `500` that would have made it obvious something was actually wrong?
 
 **Challenge 5 — Additive (stretch)**
-`SessionService` has no method to compute the *total* `SiRisk` picture for an entire
-session — only per-entry. Add `Task<IReadOnlyDictionary<SiRiskLevel, int>>
-SummarizeSiRiskAsync(Guid sessionId)`, returning a count of entries at each risk level for
-that session. Call it once in `DomainWiringDemo` and print the result.
+Add `GET /Session/{sessionId}/si-risk-summary`, calling `ISessionService.SummarizeSiRiskAsync()`
+and returning the result as a JSON object mapping each `SiRiskLevel` to its count.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. The service layer is complete but only reachable from a console harness running in the
-   same process. How does an external client — a browser, a mobile app, another
-   service — reach it?
+1. The API works, but nothing describes it anywhere except the source code. How does a
+   new developer discover `POST /Session/{id}/entries` exists, and what shape it expects,
+   without reading `SessionController.cs` directly?
 
 ---
 
-*Previous branch: `phase-06_orm_generic-repository-base`*
-*Next branch: `phase-08_api_controllers-dtos`*
+*Previous branch: `phase-07_architecture_service-layer-console`*
+*Next branch: `phase-09_api_swagger-postgres`*
