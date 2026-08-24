@@ -119,8 +119,19 @@ builder.Services.AddAuthorization();
  * a valid redirect URI. AllowAnyHeader()/AllowAnyMethod() keep this permissive enough for
  * every verb this API exposes (GET/POST/PATCH/DELETE) without hand-listing them one by
  * one — the origin restriction is what actually matters here, not the verb list. */
+/* SOLUTION (phase-12b Challenge 3): narrowed from AllowAnyHeader()/AllowAnyMethod() to
+ * exactly what this API uses — Content-Type/Authorization as headers, the four verbs
+ * every controller in this repo actually exposes. Verified with curl: a preflight
+ * requesting PUT (a verb no action here maps) still gets a 204 back — the server doesn't
+ * reject the preflight itself — but PUT no longer appears inside
+ * Access-Control-Allow-Methods, which is what actually matters: a browser checks the
+ * requested method against that list itself and blocks the real PUT client-side if it's
+ * missing. The enforcement is the browser's, same as everywhere else CORS shows up in
+ * this repo — the server only ever declares what it permits. */
 builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
-    policy.WithOrigins("http://localhost:5173").AllowAnyHeader().AllowAnyMethod()));
+    policy.WithOrigins("http://localhost:5173")
+        .WithHeaders("Content-Type", "Authorization")
+        .WithMethods("GET", "POST", "PATCH", "DELETE")));
 
 var app = builder.Build();
 
