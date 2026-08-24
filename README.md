@@ -26,6 +26,7 @@ isn't the entity or the database.
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
+- [What this phase revealed](#-what-this-phase-revealed)
 - [Running this branch](#-running-this-branch)
 - [Challenges for students](#-challenges-for-students)
 - [Thought pieces for the next branch](#-thought-pieces-for-the-next-branch)
@@ -266,7 +267,11 @@ Every DTO is a `record` — value equality and an immutable shape for free, the 
 reasoning `phase-01` gave for not using classes for the domain model reversed: here,
 there's no OOP mechanics to see, just a wire-format shape, so the shortcut is exactly
 right. `ExerciseResponse` has no `SiRisk` field; `SessionEntryResponse` does — that split is
-the concrete answer to where this port's `SiRisk` lives.
+the concrete answer to where this port's `SiRisk` lives. Notice every validation attribute
+(`[Required]`, `[MaxLength]`, `[Range]`) sits directly on the positional constructor
+parameter, with no `[property: ...]` target — see
+[What this phase revealed](#-what-this-phase-revealed) for why that placement isn't
+optional for a `record`.
 
 **[`Tractus/Mapping/`](Tractus/Mapping/)**
 Compare the two commits in this branch's history: the hand-rolled `ToResponse()`/
@@ -288,6 +293,34 @@ code, in one place, instead of every action needing its own `try`/`catch`.
 **[`Tractus/Program.cs`](Tractus/Program.cs)**
 `DomainWiringDemo` and `ICatalogueSummary`/`CatalogueSummary` are gone. `AddControllers()`
 was already here since `main` — this is the branch where it finally does something.
+`.AddJsonOptions(...)` and `AddExceptionHandler<GlobalExceptionHandler>()` are both new —
+see [What this phase revealed](#-what-this-phase-revealed) for why the first one isn't
+optional either.
+
+---
+
+## 🔗 What this phase revealed
+
+> **LEARNING MOMENT:** Two real failures surfaced while first exercising these endpoints
+> with `curl`, not hypotheticals.
+>
+> **Enums serialize as integers by default.** Without `JsonStringEnumConverter` registered
+> in `Program.cs`, `System.Text.Json` writes `"movementPredictability": 0` instead of
+> `"Controlled"`, and — worse — rejects an incoming `"movementPredictability": "Controlled"`
+> outright, because the default binder only accepts the numeric form. Every request and
+> response DTO in this branch carries at least one enum (`Mode`, `Laterality`,
+> `MovementPredictability`, `SiRiskLevel`), so this wasn't a cosmetic fix — without it, no
+> client could send a valid `ExerciseRequest` at all.
+>
+> **Validation attributes on a `record` go on the constructor parameter, not the
+> property.** The first version of every DTO here used `[property: Required]`, following
+> the instinct that validation metadata belongs on the property ASP.NET Core actually
+> reads. At runtime, that produced: *"Record type has validation metadata defined on
+> property 'X' that will be ignored... validation metadata must be associated with the
+> constructor parameter."* ASP.NET Core's record-aware model validation specifically reads
+> attributes off the primary constructor's parameters — `[Required]` with no target,
+> not `[property: Required]`. Every DTO in this branch was fixed to match once this
+> surfaced by actually sending a request, not by reading documentation first.
 
 ---
 
@@ -309,9 +342,19 @@ curl http://localhost:5000/Exercise
 
 curl -X POST http://localhost:5000/Session \
   -H "Content-Type: application/json" -d '{"date":"2026-01-15"}'
+
+# add an entry (use the ids returned above), then mark it done:
+curl -X POST http://localhost:5000/Session/{sessionId}/entries \
+  -H "Content-Type: application/json" \
+  -d '{"exerciseId":"{exerciseId}","mode":"SetRep","laterality":"Bilateral","sets":3,"reps":10,"resistance":40,"resistanceUnit":"kg","distanceM":0,"timeMin":0}'
+
+curl -X PATCH http://localhost:5000/Session/{sessionId}/entries/{entryId}/done \
+  -H "Content-Type: application/json" -d '{"done":true}'
 ```
 
-(Port may differ — check the console output for `Now listening on:`.)
+(Port may differ — check the console output for `Now listening on:`.) Every one of these
+was run against this exact branch while it was being built — the JSON shapes above are
+real, not illustrative.
 
 ```
 dotnet test
