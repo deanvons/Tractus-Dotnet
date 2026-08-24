@@ -1,17 +1,22 @@
+using Mapster;
 using Tractus.Domain;
 using Tractus.Dtos;
 
 namespace Tractus.Mapping;
 
-/* Hand-rolled field-by-field mapping — every line here is boilerplate with no logic,
- * which is exactly what the next commit replaces with Mapster. Keep this commit in git
- * history: it's what .Adapt<T>() is doing on your behalf, in the amount of code it would
- * take to write by hand. */
+/* Compare this file to the previous commit. ToResponse() is now one line —
+ * Exercise.Adapt<ExerciseResponse>() — because every field on ExerciseResponse matches
+ * a property on Exercise by name; Mapster's convention-based codegen handles the rest
+ * with no configuration at all.
+ *
+ * ToEntity() stays hand-written. Mapster can't derive Guid.NewGuid() from field names
+ * alone — the same reason the Java branch's MapStruct mapper keeps toEntity as a
+ * hand-written default method instead of generating it. Not every mapping direction
+ * automates away; this is what's genuinely left over once it does. */
 public static class ExerciseMappingExtensions
 {
     public static ExerciseResponse ToResponse(this Exercise exercise) =>
-        new(exercise.Id, exercise.Name, exercise.Category, exercise.MovementPattern,
-            exercise.PrimaryMuscle, exercise.MovementPredictability);
+        exercise.Adapt<ExerciseResponse>();
 
     public static Exercise ToEntity(this ExerciseRequest request) =>
         new(Guid.NewGuid(), request.Name, request.Category, request.MovementPattern,
