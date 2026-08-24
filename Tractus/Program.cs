@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Tractus;
 using Tractus.Persistence;
@@ -64,6 +65,40 @@ builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IUserProfileService, UserProfileService>();
 builder.Services.AddScoped<ITrainingWeekService, TrainingWeekService>();
 
+/* NOTE (phase-12): AddJwtBearer() fetches Keycloak's JWKS (its public signing keys) from
+ * {Authority}/.well-known/openid-configuration at startup, and uses them to verify the
+ * signature on every incoming token — no key management here, Keycloak owns key
+ * rotation. This is Microsoft.AspNetCore.Authentication.JwtBearer's direct analog of
+ * Spring Security's .oauth2ResourceServer(oauth2 -> oauth2.jwt(...)) call: same IdP, same
+ * validation model, different framework's config surface.
+ *
+ * ValidateAudience = false is a deliberate divergence from ASP.NET Core's own default
+ * (true) — see review-flags.md's phase-12 entry for the full reasoning. Briefly: Spring
+ * Security's resource-server default does not check the token's audience at all unless
+ * told to; tractus-app is a public client with no audience mapper configured for a
+ * second (.NET-specific) audience, so a token it issues has no guarantee of carrying
+ * "tractus-app" in its `aud` claim. Matching Spring's more permissive default here is the
+ * simpler of the two documented options — the other being adding a Keycloak audience
+ * mapper, which this repo didn't do. */
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.Authority = builder.Configuration["Keycloak:Authority"];
+        options.TokenValidationParameters.ValidateAudience = false;
+
+        /* NOTE (phase-12): caught by actually calling a protected endpoint, not by
+         * reading the docs first. RequireHttpsMetadata defaults to true — every request
+         * to any [Authorize] action failed with a 404 whose body read "The
+         * MetadataAddress or Authority must use HTTPS unless disabled for development by
+         * setting RequireHttpsMetadata=false." This dev-mode Keycloak container serves
+         * plain HTTP on localhost:8081, no TLS in front of it, so the default is simply
+         * wrong for this environment. False here is a development-only setting — a real
+         * deployment would run Keycloak behind HTTPS and leave this at its default. */
+        options.RequireHttpsMetadata = false;
+    });
+
+builder.Services.AddAuthorization();
+
 var app = builder.Build();
 
 // NOTE (phase-08): must come before UseHttpsRedirection()/MapControllers() to actually
@@ -79,6 +114,13 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+// NOTE (phase-12): UseAuthentication() must come before UseAuthorization() — the first
+// populates HttpContext.User from the incoming token, the second decides whether that
+// user is allowed to reach the endpoint. Reversing them means every [Authorize] check
+// runs against an empty, unauthenticated principal.
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapControllers();
 

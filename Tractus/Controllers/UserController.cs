@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Tractus.Dtos;
 using Tractus.Mapping;
@@ -7,9 +8,13 @@ namespace Tractus.Controllers;
 
 /* Presentation layer for User resources — same shape as ExerciseController since
  * phase-08: bind, call the service, map, return. No business logic here; the
- * uniqueness check lives in UserService, not this class. */
+ * uniqueness check lives in UserService, not this class.
+ *
+ * NOTE (phase-12): [Authorize] here, no exceptions — user and profile management need a
+ * token for every action, same reasoning as SessionController. */
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class UserController : ControllerBase
 {
     private readonly IUserService userService;

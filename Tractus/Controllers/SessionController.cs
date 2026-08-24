@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Tractus.Domain;
 using Tractus.Dtos;
@@ -8,9 +9,14 @@ namespace Tractus.Controllers;
 
 /* Presentation layer for Session resources — the one controller in this branch with
  * GET, POST, and PATCH actions together, per the phase-08 code goal. Same rule as
- * ExerciseController: bind, call the service, map, return, nothing else. */
+ * ExerciseController: bind, call the service, map, return, nothing else.
+ *
+ * NOTE (phase-12): [Authorize] here, with no [AllowAnonymous] anywhere in this file —
+ * unlike Exercise, session data is training-specific and every action requires a token,
+ * matching the Java branch's catch-all `.anyRequest().authenticated()`. */
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class SessionController : ControllerBase
 {
     private readonly ISessionService sessionService;

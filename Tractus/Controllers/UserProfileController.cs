@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Tractus.Dtos;
 using Tractus.Mapping;
@@ -8,9 +9,13 @@ namespace Tractus.Controllers;
 /* Presentation layer for UserProfile resources. Both actions here are flat — no owner in
  * the URL — because once a profile exists, looking it up or updating it doesn't need to
  * route through the user that owns it. Only creating one does; see
- * UserController.CreateProfile(). */
+ * UserController.CreateProfile().
+ *
+ * NOTE (phase-12): [Authorize] here too — a training profile is exactly the kind of
+ * personal data a token requirement exists to protect. */
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class UserProfileController : ControllerBase
 {
     private readonly IUserProfileService userProfileService;

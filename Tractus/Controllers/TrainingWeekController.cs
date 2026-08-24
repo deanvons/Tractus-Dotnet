@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Tractus.Dtos;
 using Tractus.Mapping;
@@ -10,9 +11,13 @@ namespace Tractus.Controllers;
  * session to a week is a state change on an existing resource (same shape as
  * SessionController.MarkDone), not the creation of a new one, so returning the
  * resulting resource matches this repo's own established pattern more closely than an
- * empty response would. */
+ * empty response would.
+ *
+ * NOTE (phase-12): [Authorize] here as well — training programming data, same reasoning
+ * as Session and User/UserProfile. */
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class TrainingWeekController : ControllerBase
 {
     private readonly ITrainingWeekService trainingWeekService;

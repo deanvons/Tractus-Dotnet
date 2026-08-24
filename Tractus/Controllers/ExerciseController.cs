@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Tractus.Domain;
 using Tractus.Dtos;
@@ -17,9 +18,17 @@ namespace Tractus.Controllers;
  *
  * NOTE (phase-09): the /// comments below are what Swagger UI actually renders for each
  * endpoint — open /swagger and compare. Block comments (the kind used everywhere else in
- * this file and this repo) are invisible to Swashbuckle; only XML doc comments are read. */
+ * this file and this repo) are invisible to Swashbuckle; only XML doc comments are read.
+ *
+ * NOTE (phase-12): [Authorize] at the class level protects every action here by default —
+ * Create(), DeleteById(), and Reclassify() all need a token. [AllowAnonymous] on GetAll()
+ * and GetById() below opts those two back out, matching the Java branch's
+ * `requestMatchers(HttpMethod.GET, "/exercises/**").permitAll()`: the exercise catalogue
+ * is public read-only data, no training context exposed. This is the one controller in
+ * this branch where the class-level default and an action-level override coexist. */
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class ExerciseController : ControllerBase
 {
     private readonly IExerciseService exerciseService;
@@ -40,6 +49,7 @@ public class ExerciseController : ControllerBase
     // if/else-if chain over the same three query parameters (this port only carries
     // category and movementPattern forward — primaryMuscle was never wired into
     // IExerciseService/IExerciseRepository in this repo's phase-06 scope).
+    [AllowAnonymous]
     [HttpGet]
     public async Task<ActionResult<IEnumerable<ExerciseResponse>>> GetAll(
         [FromQuery] string? category, [FromQuery] string? movementPattern)
@@ -58,6 +68,7 @@ public class ExerciseController : ControllerBase
     // [FromRoute] binding — [ApiController] infers this from the route template even
     // without the attribute; it's written explicitly here for the code goal it's
     // demonstrating, not because ASP.NET Core requires it.
+    [AllowAnonymous]
     [HttpGet("{id}")]
     public async Task<ActionResult<ExerciseResponse>> GetById([FromRoute] Guid id)
     {

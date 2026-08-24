@@ -15,6 +15,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- NOTE (phase-12): unlike JwtBearerDefaults' namespace suggests, this isn't part of
+         the shared ASP.NET Core framework reference Sdk.Web already brings in — it's a
+         separate first-party NuGet package, same as Mapster or Npgsql below. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.1" />
     <PackageReference Include="Mapster" Version="10.0.12" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.1">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
