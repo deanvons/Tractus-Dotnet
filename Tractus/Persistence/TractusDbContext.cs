@@ -102,5 +102,15 @@ public class TractusDbContext : DbContext
             .Navigation(profile => profile.Sessions)
             .HasField("sessions")
             .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        /* NOTE (phase-13): a real unique index, unlike Username/Email above (see
+         * review-flags.md's phase-11 entry for why those two still have none). Postgres
+         * allows any number of rows where Sub is NULL under a unique index — NULLs are
+         * never considered equal to each other — so users created manually via
+         * POST /User, who have no Keycloak identity yet, don't collide with one another
+         * or block a future login from claiming a Sub. */
+        modelBuilder.Entity<User>()
+            .HasIndex(user => user.Sub)
+            .IsUnique();
     }
 }

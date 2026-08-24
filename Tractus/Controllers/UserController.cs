@@ -26,6 +26,24 @@ public class UserController : ControllerBase
         this.userProfileService = userProfileService;
     }
 
+    /* NOTE (phase-13): idempotent JIT provisioning — safe to call on every app load.
+     * First call for a given Keycloak identity creates a User + UserProfile from the
+     * token's claims; every later call just resolves and returns them, with no writes.
+     * The caller (this action) doesn't know or need to know which path ran — it always
+     * gets the same UserWithProfileResponse shape either way.
+     *
+     * Routed as "me", not "{id}" — ASP.NET Core's routing resolves this correctly
+     * against GetById()'s "{id}" template below by literal-segment specificity, the same
+     * way Spring's path matching would; no explicit ordering or route constraint needed,
+     * verified with curl rather than assumed. */
+    /// <summary>Resolves the caller's User and UserProfile from their token, provisioning both on first login.</summary>
+    [HttpGet("me")]
+    public async Task<ActionResult<UserWithProfileResponse>> GetMe()
+    {
+        var profile = await userService.FindOrProvisionAsync(User);
+        return Ok(profile.ToResponseWithProfile());
+    }
+
     /// <summary>Returns a single user by id, or 404 if no user has that id.</summary>
     /// <param name="id">The user's id.</param>
     [HttpGet("{id}")]

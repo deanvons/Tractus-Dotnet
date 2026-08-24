@@ -16,4 +16,7 @@ public class UserRepository : EfRepository<User>, IUserRepository
 
     public async Task<User?> FindByEmailAsync(string email) =>
         await Context.Users.SingleOrDefaultAsync(u => u.Email == email);
+
+    public async Task<User?> FindBySubAsync(string sub) =>
+        await Context.Users.SingleOrDefaultAsync(u => u.Sub == sub);
 }

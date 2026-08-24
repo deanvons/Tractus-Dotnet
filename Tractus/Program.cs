@@ -95,6 +95,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
          * wrong for this environment. False here is a development-only setting — a real
          * deployment would run Keycloak behind HTTPS and leave this at its default. */
         options.RequireHttpsMetadata = false;
+
+        /* NOTE (phase-13): another one caught empirically, not from documentation —
+         * ClaimsPrincipalExtensions.GetSub() (Tractus/Security/) threw "Token has no sub
+         * claim" against a real, valid token that plainly had one. Cause: ASP.NET Core's
+         * JwtBearer handler remaps several standard claim types to legacy XML/SOAP-style
+         * URIs by default (JwtSecurityTokenHandler.DefaultInboundClaimTypeMap) — "sub"
+         * becomes "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier",
+         * "email" becomes ".../emailaddress", and so on. principal.FindFirst("sub")
+         * legitimately finds nothing, because the claim is really stored under that much
+         * longer type by the time it reaches ClaimsPrincipal. MapInboundClaims = false
+         * turns this remapping off, so every claim keeps its literal Keycloak name —
+         * "sub", "preferred_username", "email" — matching this repo's own code (and the
+         * Java branch's identical-looking jwt.getClaimAsString("email") calls) exactly. */
+        options.MapInboundClaims = false;
     });
 
 builder.Services.AddAuthorization();

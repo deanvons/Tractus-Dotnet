@@ -53,7 +53,7 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Exercises", (string)null);
+                    b.ToTable("Exercises");
                 });
 
             modelBuilder.Entity("Tractus.Domain.Session", b =>
@@ -77,7 +77,7 @@ namespace Tractus.Migrations
 
                     b.HasIndex("UserProfileId");
 
-                    b.ToTable("Sessions", (string)null);
+                    b.ToTable("Sessions");
                 });
 
             modelBuilder.Entity("Tractus.Domain.SessionEntry", b =>
@@ -126,7 +126,7 @@ namespace Tractus.Migrations
 
                     b.HasIndex("SessionId");
 
-                    b.ToTable("SessionEntries", (string)null);
+                    b.ToTable("SessionEntries");
                 });
 
             modelBuilder.Entity("Tractus.Domain.TrainingWeek", b =>
@@ -143,7 +143,7 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("TrainingWeeks", (string)null);
+                    b.ToTable("TrainingWeeks");
                 });
 
             modelBuilder.Entity("Tractus.Domain.User", b =>
@@ -157,6 +157,10 @@ namespace Tractus.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<string>("Sub")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<string>("Username")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -164,7 +168,10 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Users", (string)null);
+                    b.HasIndex("Sub")
+                        .IsUnique();
+
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("Tractus.Domain.UserProfile", b =>
@@ -186,7 +193,7 @@ namespace Tractus.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
-                    b.ToTable("UserProfiles", (string)null);
+                    b.ToTable("UserProfiles");
                 });
 
             modelBuilder.Entity("Tractus.Domain.Session", b =>

@@ -28,4 +28,14 @@ public interface ISessionRepository : IRepository<Session>
      * runs. No explicit Update() call needed — that's only for entities the context
      * doesn't already know about. */
     Task UpdateEntryAsync(SessionEntry entry);
+
+    // NOTE (phase-13): backs SessionService.CreateForUserAsync() — combines Add() with a
+    // direct shadow-property write, same technique TrainingWeekRepository.AssignSessionAsync
+    // uses, except here the session is brand new rather than already persisted.
+    Task AddForUserProfileAsync(Session session, Guid userProfileId);
+
+    // NOTE (phase-13): backs SessionService.FindAllForUserAsync() — the owner-scoped
+    // replacement for GetAll() on GET /Session. Queries the shadow "UserProfileId" FK
+    // directly via EF.Property<T>, same pattern CountEntriesForSessionAsync already uses.
+    Task<IReadOnlyList<Session>> FindByUserProfileIdAsync(Guid userProfileId);
 }

@@ -9,4 +9,9 @@ public interface IUserRepository : IRepository<User>
 {
     Task<User?> FindByUsernameAsync(string username);
     Task<User?> FindByEmailAsync(string email);
+
+    // NOTE (phase-13): backs UserService.FindOrProvisionAsync() — resolves a Keycloak
+    // identity (the sub claim) to a domain User, the first step of the JIT-provisioning
+    // chain.
+    Task<User?> FindBySubAsync(string sub);
 }

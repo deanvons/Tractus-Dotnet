@@ -4,7 +4,7 @@ namespace Tractus.Tests.Domain;
 
 public class UserProfileTests
 {
-    private static User SampleUser() => new(Guid.NewGuid(), "dean", "dean@example.com");
+    private static User SampleUser() => new(Guid.NewGuid(), "dean", "dean@example.com", sub: null);
 
     [Fact]
     public void AddSession_AppendsToSessions()

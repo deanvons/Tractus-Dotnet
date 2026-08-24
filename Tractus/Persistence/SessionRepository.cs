@@ -63,4 +63,24 @@ public class SessionRepository : EfRepository<Session>, ISessionRepository
     // NOTE (phase-08): entry is already tracked; SaveChangesAsync() alone is enough to
     // persist whatever property the caller already changed on it.
     public async Task UpdateEntryAsync(SessionEntry entry) => await Context.SaveChangesAsync();
+
+    /* NOTE (phase-13): the same "Add unambiguously, then stamp the shadow FK directly"
+     * technique AddEntryAsync() above already established, except here the shadow
+     * property is set BEFORE SaveChangesAsync() runs, on a brand-new entity, rather than
+     * after — session doesn't exist in the database yet, so there's no separate
+     * "assign an existing row" step the way TrainingWeekRepository.AssignSessionAsync
+     * needed for an already-persisted Session. */
+    public async Task AddForUserProfileAsync(Session session, Guid userProfileId)
+    {
+        await Context.Sessions.AddAsync(session);
+        Context.Entry(session).Property("UserProfileId").CurrentValue = userProfileId;
+        await Context.SaveChangesAsync();
+    }
+
+    public async Task<IReadOnlyList<Session>> FindByUserProfileIdAsync(Guid userProfileId) =>
+        await Context.Sessions
+            .Include(session => session.Entries)
+            .ThenInclude(entry => entry.Exercise)
+            .Where(session => EF.Property<Guid?>(session, "UserProfileId") == userProfileId)
+            .ToListAsync();
 }

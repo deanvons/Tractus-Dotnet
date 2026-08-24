@@ -10,9 +10,9 @@ namespace Tractus.Domain;
  * email, credentials) are kept separate from domain-specific data so each can evolve
  * independently.
  *
- * In phase-12, User will gain a Sub field (the Keycloak subject claim) when JWT
+ * In phase-13, User gains a Sub field (the Keycloak subject claim) now that JWT
  * authentication is introduced. That field has no place on UserProfile, and training
- * history has no place on User — the separation earns its keep then.
+ * history has no place on User — the separation earns its keep here.
  *
  * NOTE (phase-10): now a real EF Core entity. DbSet<User> Users maps, by EF Core's
  * default pluralization convention, to a table named "Users" — which happens to dodge
@@ -35,11 +35,21 @@ public class User
     [EmailAddress]
     public string Email { get; private set; } = null!;
 
-    public User(Guid id, string username, string email)
+    /* NOTE (phase-13): Sub is Keycloak's stable, opaque identifier for a user — unlike
+     * Username or Email, it never changes even if either of those is edited in
+     * Keycloak's admin console. Nullable because a User created manually via POST /User
+     * (still a legitimate path — see UserController.Create) has no Keycloak identity
+     * until they actually log in; UserService.FindOrProvisionAsync sets Sub the first
+     * time that happens, and never changes it afterward. */
+    [MaxLength(255)]
+    public string? Sub { get; private set; }
+
+    public User(Guid id, string username, string email, string? sub)
     {
         Id = id;
         Username = username;
         Email = email;
+        Sub = sub;
     }
 
     // NOTE: EF Core materialization constructor.

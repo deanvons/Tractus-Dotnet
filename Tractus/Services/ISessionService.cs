@@ -6,11 +6,21 @@ public interface ISessionService
 {
     Task<IReadOnlyList<Session>> GetAllAsync();
 
+    // NOTE (phase-13): the owner-scoped replacement GET /Session actually calls now —
+    // GetAllAsync() above stays on the interface but is no longer reachable from any
+    // controller action; every real caller goes through the profile resolved from their
+    // own token instead.
+    Task<IReadOnlyList<Session>> FindAllForUserAsync(string sub);
+
     // NOTE (phase-08): added for SessionController's GET /{id} and DELETE /{id}
     // actions. Entries come back eager-loaded — see SessionRepository.GetAllAsync().
     Task<Session?> GetByIdAsync(Guid id);
 
     Task AddAsync(Session session);
+
+    // NOTE (phase-13): the owner-scoped replacement POST /Session actually calls now —
+    // sets the owning profile from the caller's own token, never from the request body.
+    Task<Session> CreateForUserAsync(Session session, string sub);
     Task<int> CountAsync();
     void Delete(Session session);
     Task<int> CountEntriesForSessionAsync(Guid sessionId);

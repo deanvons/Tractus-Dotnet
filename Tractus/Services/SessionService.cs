@@ -3,22 +3,66 @@ using Tractus.Persistence;
 
 namespace Tractus.Services;
 
-/* Depends on BOTH ISessionRepository and IExerciseRepository — the concrete reason is
- * AddEntryToSessionAsync(), which genuinely needs both entities. ExerciseService never
- * needs to know Session exists; SessionService can't avoid knowing Exercise exists,
- * because the operation it's responsible for spans both. */
+/* Depends on ISessionRepository, IExerciseRepository, and — since phase-13 — IUserRepository
+ * and IUserProfileRepository. The concrete reason for the original two is
+ * AddEntryToSessionAsync(), which genuinely needs both entities. The concrete reason for
+ * the two added this phase is resolveProfileAsync() below: turning a bare sub claim into
+ * the UserProfile that actually owns a session needs both repositories, the same
+ * cross-entity shape UserService.FindOrProvisionAsync() and
+ * UserProfileService.CreateForUserAsync() already established. */
 public class SessionService : ISessionService
 {
     private readonly ISessionRepository sessionRepository;
     private readonly IExerciseRepository exerciseRepository;
+    private readonly IUserRepository userRepository;
+    private readonly IUserProfileRepository userProfileRepository;
 
-    public SessionService(ISessionRepository sessionRepository, IExerciseRepository exerciseRepository)
+    public SessionService(ISessionRepository sessionRepository, IExerciseRepository exerciseRepository,
+        IUserRepository userRepository, IUserProfileRepository userProfileRepository)
     {
         this.sessionRepository = sessionRepository;
         this.exerciseRepository = exerciseRepository;
+        this.userRepository = userRepository;
+        this.userProfileRepository = userProfileRepository;
     }
 
     public Task<IReadOnlyList<Session>> GetAllAsync() => sessionRepository.GetAllAsync();
+
+    /* NOTE (phase-13): the filter is implicit — the caller passes their own sub, not a
+     * profile id, so there's no parameter a client could tamper with to see someone
+     * else's sessions. Throws if the caller has no profile yet rather than returning an
+     * empty list silently — "you haven't called GET /User/me yet" is a real, actionable
+     * error, not the same thing as "you have zero sessions." */
+    public async Task<IReadOnlyList<Session>> FindAllForUserAsync(string sub)
+    {
+        var profile = await ResolveProfileAsync(sub);
+        return await sessionRepository.FindByUserProfileIdAsync(profile.Id);
+    }
+
+    /* NOTE (phase-13): the owning profile is resolved from the token, set on the session
+     * before it's ever persisted — the request body has no field for it at all, so there
+     * is nothing for a client to tamper with here either. */
+    public async Task<Session> CreateForUserAsync(Session session, string sub)
+    {
+        var profile = await ResolveProfileAsync(sub);
+        await sessionRepository.AddForUserProfileAsync(session, profile.Id);
+        return session;
+    }
+
+    /* Mirrors the Java branch's resolveProfile() private helper exactly: sub -> User ->
+     * UserProfile, in two repository calls. ArgumentException (not
+     * InvalidOperationException) because the actual fix is something the caller did
+     * wrong — hasn't logged in via GET /User/me yet — not a "this id doesn't exist"
+     * lookup miss the way every other 404 in this repo is. GlobalExceptionHandler maps
+     * this to 400, matching UserService.AddAsync's own use of the same exception type. */
+    private async Task<UserProfile> ResolveProfileAsync(string sub)
+    {
+        var user = await userRepository.FindBySubAsync(sub)
+            ?? throw new ArgumentException($"No user found for sub '{sub}' — call GET /User/me first.", nameof(sub));
+
+        return await userProfileRepository.GetByUserIdAsync(user.Id)
+            ?? throw new ArgumentException($"No profile found for sub '{sub}' — call GET /User/me first.", nameof(sub));
+    }
 
     /* NOTE (phase-08): the inherited IRepository<Session>.GetByIdAsync() (via
      * EfRepository<T>.GetByIdAsync()) uses FindAsync(), which does NOT eager-load

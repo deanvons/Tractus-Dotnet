@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Tractus.Domain;
 using Tractus.Dtos;
 using Tractus.Mapping;
+using Tractus.Security;
 using Tractus.Services;
 
 namespace Tractus.Controllers;
@@ -26,14 +27,25 @@ public class SessionController : ControllerBase
         this.sessionService = sessionService;
     }
 
-    /// <summary>Returns every session, with its entries and each entry's SiRisk.</summary>
+    /* NOTE (phase-13): owner-scoped — returns only the caller's own sessions. The sub
+     * claim is extracted here, in the controller, and passed to the service as a plain
+     * string; the service never touches ClaimsPrincipal or Spring/ASP.NET Core security
+     * types at all, staying testable without a security context. */
+    /// <summary>Returns every session belonging to the authenticated caller, with entries and each entry's SiRisk.</summary>
     [HttpGet]
     public async Task<ActionResult<IEnumerable<SessionResponse>>> GetAll()
     {
-        var sessions = await sessionService.GetAllAsync();
+        var sessions = await sessionService.FindAllForUserAsync(User.GetSub());
         return Ok(sessions.Select(session => session.ToResponse(sessionService.ComputeSiRisk)));
     }
 
+    /* NOTE (phase-13): deliberately NOT owner-scoped — any authenticated caller who
+     * knows this id can still read this session. This is an IDOR (Insecure Direct
+     * Object Reference): authenticated, but not authorised. Left exactly as-is on
+     * purpose — phase-14 adds the ownership assertion this action is still missing.
+     * Contrast with GetAll() above: that endpoint never accepts an id from the caller at
+     * all, so there's nothing to check; here, the caller supplies the id and this action
+     * currently trusts it without verifying who actually owns it. */
     /// <summary>Returns a single session by id, or 404 if no session has that id.</summary>
     /// <param name="id">The session's id.</param>
     [HttpGet("{id}")]
@@ -43,13 +55,16 @@ public class SessionController : ControllerBase
         return session is null ? NotFound() : Ok(session.ToResponse(sessionService.ComputeSiRisk));
     }
 
-    /// <summary>Starts a new, empty session on the given date.</summary>
+    /* NOTE (phase-13): the owning profile is set inside the service, resolved from the
+     * caller's own sub — SessionRequest has no field for it at all, so there is nothing
+     * in the request body a client could tamper with to create a session under someone
+     * else's profile. */
+    /// <summary>Starts a new, empty session on the given date, owned by the authenticated caller.</summary>
     /// <param name="request">The session's date.</param>
     [HttpPost]
     public async Task<ActionResult<SessionResponse>> Create([FromBody] SessionRequest request)
     {
-        var session = request.ToEntity();
-        await sessionService.AddAsync(session);
+        var session = await sessionService.CreateForUserAsync(request.ToEntity(), User.GetSub());
         return CreatedAtAction(nameof(GetById), new { id = session.Id }, session.ToResponse(sessionService.ComputeSiRisk));
     }
 
