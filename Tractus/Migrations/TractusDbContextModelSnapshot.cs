@@ -65,7 +65,12 @@ namespace Tractus.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<Guid?>("TrainingWeekId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("TrainingWeekId");
 
                     b.ToTable("Sessions");
                 });
@@ -119,6 +124,31 @@ namespace Tractus.Migrations
                     b.ToTable("SessionEntries");
                 });
 
+            modelBuilder.Entity("Tractus.Domain.TrainingWeek", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("WeekNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TrainingWeeks");
+                });
+
+            modelBuilder.Entity("Tractus.Domain.Session", b =>
+                {
+                    b.HasOne("Tractus.Domain.TrainingWeek", null)
+                        .WithMany("Sessions")
+                        .HasForeignKey("TrainingWeekId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
             modelBuilder.Entity("Tractus.Domain.SessionEntry", b =>
                 {
                     b.HasOne("Tractus.Domain.Exercise", "Exercise")
@@ -138,6 +168,11 @@ namespace Tractus.Migrations
             modelBuilder.Entity("Tractus.Domain.Session", b =>
                 {
                     b.Navigation("Entries");
+                });
+
+            modelBuilder.Entity("Tractus.Domain.TrainingWeek", b =>
+                {
+                    b.Navigation("Sessions");
                 });
 #pragma warning restore 612, 618
         }

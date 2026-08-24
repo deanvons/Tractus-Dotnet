@@ -8,39 +8,41 @@ namespace Tractus.Domain;
  * until phase-10. The .NET phase plan introduces it here instead, alongside the other
  * five domain classes, so this class was designed from the PRD's one-line description
  * ("a grouping of sessions into a programmed week") rather than ported from a reference
- * implementation. It follows the same ownership pattern as UserProfile.Sessions below,
- * for consistency within this phase.
+ * implementation.
  *
- * No foreign key exists yet — Session has no reference back to the TrainingWeek that
- * contains it. That arrives in phase-10, once EF Core is in the picture and a real
- * schema needs to express the relationship both ways. For now, this is exactly the same
- * kind of in-memory, one-directional composition as every other relationship in this
- * phase. */
+ * NOTE (phase-10): now a real EF Core entity — see TractusDbContext.OnModelCreating()
+ * for the Session relationship configuration. Session.TrainingWeekId is a shadow
+ * property, same pattern as SessionEntry's ExerciseId/SessionId since phase-05. */
 public class TrainingWeek
 {
-    // Id, WeekNumber, and StartDate are readonly — a training week's identity, its
-    // position in a program, and when it starts do not change after construction.
-    private readonly Guid id;
-    private readonly int weekNumber;
-    private readonly DateOnly startDate;
+    // Id, WeekNumber, and StartDate are private-set auto-properties — see the phase-05
+    // README for why phase-01's readonly fields became this shape instead.
+    public Guid Id { get; private set; }
+    public int WeekNumber { get; private set; }
+    public DateOnly StartDate { get; private set; }
 
-    private readonly List<Session> sessions;
+    /* sessions is the backing field EF Core populates directly for the Sessions
+     * navigation — same pattern as Session.entries since phase-05. The list reference
+     * itself never changes after construction; only its contents do, via AddSession()
+     * or EF Core materializing rows into it. */
+    private readonly List<Session> sessions = new();
 
     public TrainingWeek(Guid id, int weekNumber, DateOnly startDate)
     {
-        this.id = id;
-        this.weekNumber = weekNumber;
-        this.startDate = startDate;
-        sessions = new List<Session>();
+        Id = id;
+        WeekNumber = weekNumber;
+        StartDate = startDate;
+    }
+
+    // NOTE: EF Core materialization constructor.
+    private TrainingWeek()
+    {
     }
 
     public void AddSession(Session session) => sessions.Add(session);
 
-    public Guid Id => id;
-    public int WeekNumber => weekNumber;
-    public DateOnly StartDate => startDate;
     public IReadOnlyList<Session> Sessions => sessions.AsReadOnly();
 
     public override string ToString() =>
-        $"TrainingWeek{{WeekNumber={weekNumber}, StartDate={startDate}, Sessions={sessions.Count}}}";
+        $"TrainingWeek{{WeekNumber={WeekNumber}, StartDate={StartDate}, Sessions={sessions.Count}}}";
 }

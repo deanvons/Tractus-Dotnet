@@ -18,6 +18,7 @@ public class TractusDbContext : DbContext
     public DbSet<Exercise> Exercises => Set<Exercise>();
     public DbSet<Session> Sessions => Set<Session>();
     public DbSet<SessionEntry> SessionEntries => Set<SessionEntry>();
+    public DbSet<TrainingWeek> TrainingWeeks => Set<TrainingWeek>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -49,5 +50,23 @@ public class TractusDbContext : DbContext
             .HasForeignKey("ExerciseId")
             .IsRequired()
             .OnDelete(DeleteBehavior.Restrict);
+
+        /* NOTE (phase-10): TrainingWeek -> Session: one-to-many, with a shadow
+         * "TrainingWeekId" foreign key on Session. Unlike SessionEntry's required
+         * relationships above, this one is deliberately optional (no IsRequired()) —
+         * every Session row created since phase-02 predates TrainingWeek entirely, and
+         * a NOT NULL constraint would break every one of them the moment this migration
+         * ran. DeleteBehavior.SetNull matches: deleting a TrainingWeek orphans its
+         * sessions instead of destroying real logged training data. */
+        modelBuilder.Entity<TrainingWeek>()
+            .HasMany(week => week.Sessions)
+            .WithOne()
+            .HasForeignKey("TrainingWeekId")
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<TrainingWeek>()
+            .Navigation(week => week.Sessions)
+            .HasField("sessions")
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
     }
 }
