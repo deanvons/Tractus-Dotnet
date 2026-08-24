@@ -99,6 +99,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 
+/* NOTE (phase-12b): a named CORS policy scoped to the frontend's dev origin only —
+ * http://localhost:5173, the same origin the phase-12b CORS-fix branch's Java equivalent
+ * targets and the same one this repo's own tractus-app Keycloak client already lists as
+ * a valid redirect URI. AllowAnyHeader()/AllowAnyMethod() keep this permissive enough for
+ * every verb this API exposes (GET/POST/PATCH/DELETE) without hand-listing them one by
+ * one — the origin restriction is what actually matters here, not the verb list. */
+builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
+    policy.WithOrigins("http://localhost:5173").AllowAnyHeader().AllowAnyMethod()));
+
 var app = builder.Build();
 
 // NOTE (phase-08): must come before UseHttpsRedirection()/MapControllers() to actually
@@ -115,10 +124,21 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-// NOTE (phase-12): UseAuthentication() must come before UseAuthorization() — the first
-// populates HttpContext.User from the incoming token, the second decides whether that
-// user is allowed to reach the endpoint. Reversing them means every [Authorize] check
-// runs against an empty, unauthenticated principal.
+/* NOTE (phase-12b): UseCors() must run before UseAuthentication()/UseAuthorization().
+ * Verified empirically, and the actual failure mode is narrower than the "preflight gets
+ * rejected" framing this branch's own problem statement borrows from Spring: ASP.NET
+ * Core's CorsMiddleware detects a preflight OPTIONS request and short-circuits it
+ * directly, and AuthorizationMiddleware only enforces a policy once routing has matched
+ * a real endpoint — no controller action here maps OPTIONS explicitly, so the preflight
+ * request never gets challenged by auth regardless of ordering. The real bug shows up on
+ * *actual* requests: an unauthenticated `GET /Session` gets short-circuited by
+ * AuthorizationMiddleware with a `401` before the pipeline ever reaches UseCors() with
+ * the broken order — and that `401` carries no `Access-Control-Allow-Origin` header at
+ * all. A browser sees a response with no CORS header and reports it to JavaScript as an
+ * opaque CORS failure, hiding the real, perfectly readable `401` from the frontend
+ * developer entirely. See the README's "What this phase revealed" for the full curl
+ * comparison. */
+app.UseCors("frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
