@@ -15,4 +15,7 @@ public interface ISessionRepository : IRepository<Session>
      * Session's Entries collection via Session.AddEntry(). See SessionRepository for
      * why this can't just be "call Update(session) and let EF Core figure it out." */
     Task AddEntryAsync(SessionEntry entry);
+
+    // SOLUTION (phase-07 Challenge 3): the inverse of AddEntryAsync().
+    Task RemoveEntryAsync(SessionEntry entry);
 }

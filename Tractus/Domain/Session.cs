@@ -38,6 +38,10 @@ public class Session
 
     public void AddEntry(SessionEntry entry) => entries.Add(entry);
 
+    // SOLUTION (phase-07 Challenge 3): the inverse of AddEntry() — same "mutation goes
+    // through a named method, never the raw list" boundary.
+    public void RemoveEntry(SessionEntry entry) => entries.Remove(entry);
+
     public IReadOnlyList<SessionEntry> Entries => entries.AsReadOnly();
 
     public override string ToString()

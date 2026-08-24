@@ -50,4 +50,13 @@ public class SessionRepository : EfRepository<Session>, ISessionRepository
         Context.SessionEntries.Add(entry);
         await Context.SaveChangesAsync();
     }
+
+    // SOLUTION (phase-07 Challenge 3): the inverse of AddEntryAsync() — same directness,
+    // no ambiguity about Added/Modified/Deleted state to worry about here since Remove()
+    // is unambiguous regardless of how the key was generated.
+    public async Task RemoveEntryAsync(SessionEntry entry)
+    {
+        Context.SessionEntries.Remove(entry);
+        await Context.SaveChangesAsync();
+    }
 }

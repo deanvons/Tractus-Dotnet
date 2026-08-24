@@ -58,6 +58,31 @@ public class SessionService : ISessionService
         await sessionRepository.AddEntryAsync(entry);
     }
 
+    /* SOLUTION (phase-07 Challenge 3): the inverse operation. Loads every session
+     * (GetAllAsync() eager-loads Entries — see SessionRepository), finds the one being
+     * asked for and the specific entry within it, removes the entry from the domain
+     * object via Session.RemoveEntry(), then persists via the repository's
+     * RemoveEntryAsync(). Both lookups throw on a miss rather than silently no-op-ing —
+     * same "loud, not silent" reasoning as AddEntryToSessionAsync's checks. */
+    public async Task RemoveEntryFromSessionAsync(Guid sessionId, Guid entryId)
+    {
+        var sessions = await sessionRepository.GetAllAsync();
+        var session = sessions.SingleOrDefault(s => s.Id == sessionId);
+        if (session is null)
+        {
+            throw new InvalidOperationException($"No session found with id {sessionId}.");
+        }
+
+        var entry = session.Entries.SingleOrDefault(e => e.Id == entryId);
+        if (entry is null)
+        {
+            throw new InvalidOperationException($"No entry with id {entryId} found in session {sessionId}.");
+        }
+
+        session.RemoveEntry(entry);
+        await sessionRepository.RemoveEntryAsync(entry);
+    }
+
     /* Pure function — no repository call at all. Derives a risk level from data already
      * in hand: an entry's own Laterality, and its Exercise's MovementPredictability.
      * Mirrors the Java branch's ExerciseService.computeSiRisk(), adapted to where this
@@ -89,4 +114,21 @@ public class SessionService : ISessionService
         session.Entries
             .Where(entry => entry.Exercise.Category == "Anti-Rotation / SI")
             .Sum(entry => entry.Resistance);
+
+    // SOLUTION (phase-07 Challenge 5, stretch): a count of entries at each SiRisk level
+    // for one session — built on top of ComputeSiRisk(), not a separate calculation.
+    public async Task<IReadOnlyDictionary<SiRiskLevel, int>> SummarizeSiRiskAsync(Guid sessionId)
+    {
+        var sessions = await sessionRepository.GetAllAsync();
+        var session = sessions.SingleOrDefault(s => s.Id == sessionId);
+        if (session is null)
+        {
+            throw new InvalidOperationException($"No session found with id {sessionId}.");
+        }
+
+        return session.Entries
+            .Select(ComputeSiRisk)
+            .GroupBy(level => level)
+            .ToDictionary(group => group.Key, group => group.Count());
+    }
 }

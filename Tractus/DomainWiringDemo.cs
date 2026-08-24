@@ -154,6 +154,23 @@ public class DomainWiringDemo
         }
         Console.WriteLine($"Session trunk load (sum of Resistance across 'Anti-Rotation / SI' entries): {sessionService.ComputeSessionTrunkLoad(session)}");
 
+        // SOLUTION (phase-07 Challenge 5, stretch): the full SiRisk picture for a
+        // session, grouped by level.
+        Console.WriteLine();
+        Console.WriteLine("SiRisk summary for session:");
+        foreach (var (level, count) in await sessionService.SummarizeSiRiskAsync(session.Id))
+        {
+            Console.WriteLine($"  {level}: {count}");
+        }
+
+        /* SOLUTION (phase-07 Challenge 3): remove the entry AddEntryToSessionAsync()
+         * just added, and confirm the session's entry count drops back down. */
+        var pallofPressEntry = session.Entries.Single(e => e.Exercise.Name == "Pallof Press" && e.Laterality == Laterality.Right);
+        var entryCountBeforeRemove = session.Entries.Count;
+        await sessionService.RemoveEntryFromSessionAsync(session.Id, pallofPressEntry.Id);
+        Console.WriteLine();
+        Console.WriteLine($"RemoveEntryFromSessionAsync: session had {entryCountBeforeRemove} entries in memory before removal; {await sessionService.CountEntriesForSessionAsync(session.Id)} entries persisted after.");
+
         /* SOLUTION (phase-05 Challenge 5, stretch): delete session2 and confirm — by
          * querying SessionEntries directly, before and after — that the cascade-delete
          * rule configured in TractusDbContext actually removed its entries too, not
