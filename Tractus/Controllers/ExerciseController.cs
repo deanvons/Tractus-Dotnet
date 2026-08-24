@@ -37,9 +37,9 @@ namespace Tractus.Controllers;
  * [What this phase revealed](README.md#-what-this-phase-revealed) for the full story. A
  * caller with a valid, non-admin token gets 403 from these three, not 401 — 401 means "no
  * valid token at all," 403 means "valid token, wrong permissions," and this is genuinely
- * the second case. Reclassify() deliberately stays plain [Authorize] (any authenticated
- * caller) — phase-plan.md names only Create/Update/DeleteById for the role restriction,
- * not every write action on this controller. */
+ * the second case. phase-plan.md names only Create/Update/DeleteById for the ADMIN-only
+ * restriction — Reclassify() stayed plain [Authorize] through phase-14, then gained its
+ * own, looser role restriction in phase-15 (Challenge 3 below) — see its own comment. */
 [ApiController]
 [Route("[controller]")]
 [Authorize]
@@ -146,11 +146,22 @@ public class ExerciseController : ControllerBase
         return NoContent();
     }
 
-    /// <summary>Changes an exercise's category. Every other field is left unchanged.</summary>
+    /// <summary>Changes an exercise's category. Every other field is left unchanged. Requires the User or Admin role.</summary>
     /// <param name="id">The exercise's id.</param>
     /// <param name="request">The new category.</param>
     // SOLUTION (phase-08 Challenge 3): PATCH — changes one field on a resource that
     // already fully exists, the same reasoning as SessionController's mark-done action.
+    //
+    // SOLUTION (phase-14 Challenge 3): was plain [Authorize] (any authenticated caller)
+    // through phase-14 — phase-plan.md only named Create/Update/DeleteById for the ADMIN
+    // restriction, and this action deliberately stayed out of that set. Restricted here
+    // to [Authorize(Roles = "USER,ADMIN")] instead: a comma-separated role list is an OR,
+    // not an AND — IsInRole() succeeds if the caller holds either one. Reclassifying an
+    // exercise's category is a smaller, more routine action than creating or deleting
+    // the catalogue entry outright, so gating it on the plain USER role (not ADMIN-only)
+    // fits the action's actual weight better than either leaving it fully open or
+    // demanding admin specifically.
+    [Authorize(Roles = "USER,ADMIN")]
     [HttpPatch("{id}/category")]
     public async Task<ActionResult<ExerciseResponse>> Reclassify([FromRoute] Guid id, [FromBody] ReclassifyRequest request)
     {

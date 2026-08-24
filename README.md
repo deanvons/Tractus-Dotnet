@@ -363,10 +363,11 @@ is the string that's checked. Are these two approaches equivalent in what they e
 Which is more readable to someone who's never seen either framework before?
 
 **Challenge 3 — Additive**
-This realm also has a plain `USER` role (every registered account gets it via
-`default-roles-tractus`). Pick an action on any controller in this repo that currently
-allows any authenticated caller, and restrict it to `[Authorize(Roles = "USER,ADMIN")]`
-instead — then verify with curl that a token with neither role is rejected.
+This realm also has a plain `USER` role — a separately-assignable role, not something
+every registered account gets automatically the way `default-roles-tractus` is. Pick an
+action on any controller in this repo that currently allows any authenticated caller, and
+restrict it to `[Authorize(Roles = "USER,ADMIN")]` instead — then verify with curl that a
+token with neither role is rejected.
 
 **Challenge 4 — Analytical**
 This branch's own `[Authorize(Roles = "Admin")]` — title case — compiled cleanly and
