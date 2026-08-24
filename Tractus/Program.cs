@@ -53,6 +53,7 @@ builder.Services.AddScoped<ISessionRepository, SessionRepository>();
 // registration pattern — nothing here changed shape to make room for them.
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IUserProfileRepository, UserProfileRepository>();
+builder.Services.AddScoped<ITrainingWeekRepository, TrainingWeekRepository>();
 
 // NOTE (phase-07): the service layer sits between the repositories above and the
 // controllers below — no [Service]-equivalent attribute needed, same
@@ -61,6 +62,7 @@ builder.Services.AddScoped<IExerciseService, ExerciseService>();
 builder.Services.AddScoped<ISessionService, SessionService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IUserProfileService, UserProfileService>();
+builder.Services.AddScoped<ITrainingWeekService, TrainingWeekService>();
 
 var app = builder.Build();
 
