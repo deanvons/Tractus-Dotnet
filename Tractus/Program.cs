@@ -49,11 +49,16 @@ builder.Services.AddDbContext<TractusDbContext>(options =>
 builder.Services.AddScoped<IExerciseRepository, ExerciseRepository>();
 builder.Services.AddScoped<ISessionRepository, SessionRepository>();
 
+// NOTE (phase-11): TrainingWeek, User, and UserProfile follow the exact same
+// registration pattern — nothing here changed shape to make room for them.
+builder.Services.AddScoped<IUserRepository, UserRepository>();
+
 // NOTE (phase-07): the service layer sits between the repositories above and the
 // controllers below — no [Service]-equivalent attribute needed, same
 // explicit-registration pattern used for repositories since phase-04.
 builder.Services.AddScoped<IExerciseService, ExerciseService>();
 builder.Services.AddScoped<ISessionService, SessionService>();
+builder.Services.AddScoped<IUserService, UserService>();
 
 var app = builder.Build();
 
