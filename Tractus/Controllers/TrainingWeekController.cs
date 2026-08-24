@@ -16,10 +16,12 @@ namespace Tractus.Controllers;
 public class TrainingWeekController : ControllerBase
 {
     private readonly ITrainingWeekService trainingWeekService;
+    private readonly ISessionService sessionService;
 
-    public TrainingWeekController(ITrainingWeekService trainingWeekService)
+    public TrainingWeekController(ITrainingWeekService trainingWeekService, ISessionService sessionService)
     {
         this.trainingWeekService = trainingWeekService;
+        this.sessionService = sessionService;
     }
 
     /// <summary>Returns a single training week by id, or 404 if no week has that id.</summary>
@@ -50,5 +52,22 @@ public class TrainingWeekController : ControllerBase
         await trainingWeekService.AssignSessionAsync(weekId, sessionId);
         var week = await trainingWeekService.GetByIdAsync(weekId);
         return Ok(week!.ToResponse());
+    }
+
+    /// <summary>Returns just the sessions assigned to a training week, without the week envelope.</summary>
+    /// <param name="id">The training week's id.</param>
+    // SOLUTION (phase-11 Challenge 5, stretch): reuses SessionResponse — the same DTO
+    // SessionController already returns — instead of requiring a client to fetch the
+    // whole TrainingWeekResponse just to see which sessions it contains.
+    [HttpGet("{id}/sessions")]
+    public async Task<ActionResult<IEnumerable<SessionResponse>>> GetSessions([FromRoute] Guid id)
+    {
+        var week = await trainingWeekService.GetByIdAsync(id);
+        if (week is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(week.Sessions.Select(session => session.ToResponse(sessionService.ComputeSiRisk)));
     }
 }

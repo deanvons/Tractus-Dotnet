@@ -10,4 +10,9 @@ namespace Tractus.Persistence;
 public interface IUserProfileRepository : IRepository<UserProfile>
 {
     Task<UserProfile?> GetByIdWithUserAsync(Guid id);
+
+    // SOLUTION (phase-11 Challenge 3): resolves a profile starting from the owning
+    // User's id, not the profile's own id — DELETE /User/{userId}/profile only has the
+    // user's id to work with, matching the nested-ownership route it lives under.
+    Task<UserProfile?> GetByUserIdAsync(Guid userId);
 }

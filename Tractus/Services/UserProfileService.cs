@@ -46,4 +46,15 @@ public class UserProfileService : IUserProfileService
         profile.DisplayName = newDisplayName;
         userProfileRepository.Update(profile);
     }
+
+    public async Task DeleteByUserIdAsync(Guid userId)
+    {
+        var profile = await userProfileRepository.GetByUserIdAsync(userId);
+        if (profile is null)
+        {
+            throw new InvalidOperationException($"No profile found for user id {userId}.");
+        }
+
+        userProfileRepository.Delete(profile);
+    }
 }

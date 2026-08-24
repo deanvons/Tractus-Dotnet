@@ -54,4 +54,18 @@ public class UserController : ControllerBase
         return CreatedAtAction(
             nameof(UserProfileController.GetById), "UserProfile", new { id = profile.Id }, profile.ToResponse());
     }
+
+    /// <summary>Deletes the training profile belonging to a user.</summary>
+    /// <param name="userId">The owning user's id.</param>
+    /// <returns>204 No Content on success, 404 if the user has no profile.</returns>
+    /* SOLUTION (phase-11 Challenge 3): UserProfile -> User is required, configured with
+     * the default Cascade delete behavior — unlike TrainingWeek -> Session (SetNull,
+     * optional), there is no "unlink but keep the row" option for this pair. Deleting the
+     * profile is the only operation that makes sense; there's nothing to unlink it to. */
+    [HttpDelete("{userId}/profile")]
+    public async Task<IActionResult> DeleteProfile([FromRoute] Guid userId)
+    {
+        await userProfileService.DeleteByUserIdAsync(userId);
+        return NoContent();
+    }
 }
