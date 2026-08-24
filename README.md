@@ -281,7 +281,8 @@ dotnet ef migrations list --project Tractus
 
 should show five migrations, in order:
 `InitialCreate`, `IncreasePrimaryMuscleLength`, `AddTrainingWeek`, `AddUser`,
-`AddUserProfile`.
+`AddUserProfile`. Every one of these commands, and every migration in this list, was run
+against this exact branch and a real local Postgres instance while it was being built.
 
 ```
 dotnet test
