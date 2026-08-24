@@ -18,6 +18,8 @@ public class ExerciseService : IExerciseService
 
     public Task<IReadOnlyList<Exercise>> GetAllAsync() => exerciseRepository.GetAllAsync();
 
+    public Task<Exercise?> GetByIdAsync(Guid id) => exerciseRepository.GetByIdAsync(id);
+
     public Task AddAsync(Exercise exercise) => exerciseRepository.AddAsync(exercise);
 
     public Task UpdateCategoryAsync(Guid exerciseId, string newCategory) =>

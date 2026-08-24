@@ -8,6 +8,11 @@ namespace Tractus.Services;
 public interface IExerciseService
 {
     Task<IReadOnlyList<Exercise>> GetAllAsync();
+
+    // NOTE (phase-08): added for ExerciseController's GET /{id} and DELETE /{id}
+    // actions — a thin pass-through to the repository, same as most of this interface.
+    Task<Exercise?> GetByIdAsync(Guid id);
+
     Task AddAsync(Exercise exercise);
     Task UpdateCategoryAsync(Guid exerciseId, string newCategory);
     Task<IReadOnlyList<Exercise>> FindByCategoryAsync(string category);

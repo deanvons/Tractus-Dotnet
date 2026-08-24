@@ -18,4 +18,14 @@ public interface ISessionRepository : IRepository<Session>
 
     // SOLUTION (phase-07 Challenge 3): the inverse of AddEntryAsync().
     Task RemoveEntryAsync(SessionEntry entry);
+
+    /* NOTE (phase-08): persists a change already made to an already-tracked
+     * SessionEntry's own properties (SessionService.MarkEntryDoneAsync() sets
+     * entry.Done before calling this). Unlike AddEntryAsync(), there's no Added/Modified
+     * ambiguity to resolve here — entry is already tracked as Unchanged (it came from
+     * GetAllAsync()'s eager-loaded query), so EF Core's automatic change detection
+     * picks up the property mutation correctly on its own the moment SaveChangesAsync()
+     * runs. No explicit Update() call needed — that's only for entities the context
+     * doesn't already know about. */
+    Task UpdateEntryAsync(SessionEntry entry);
 }

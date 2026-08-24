@@ -20,6 +20,16 @@ public class SessionService : ISessionService
 
     public Task<IReadOnlyList<Session>> GetAllAsync() => sessionRepository.GetAllAsync();
 
+    /* NOTE (phase-08): the inherited IRepository<Session>.GetByIdAsync() (via
+     * EfRepository<T>.GetByIdAsync()) uses FindAsync(), which does NOT eager-load
+     * Entries — only the overridden GetAllAsync() does. Rather than duplicate the
+     * .Include() chain in a second repository method, this reuses GetAllAsync() and
+     * filters — the same pattern RemoveEntryFromSessionAsync() and
+     * SummarizeSiRiskAsync() already use below. Less efficient than a dedicated query;
+     * simple and consistent, and this repo has never optimized for scale. */
+    public async Task<Session?> GetByIdAsync(Guid id) =>
+        (await sessionRepository.GetAllAsync()).SingleOrDefault(s => s.Id == id);
+
     public Task AddAsync(Session session) => sessionRepository.AddAsync(session);
 
     public Task<int> CountAsync() => sessionRepository.CountAsync();
@@ -81,6 +91,33 @@ public class SessionService : ISessionService
 
         session.RemoveEntry(entry);
         await sessionRepository.RemoveEntryAsync(entry);
+    }
+
+    /* NOTE (phase-08): backs the PATCH endpoint. Same lookup pattern as
+     * RemoveEntryFromSessionAsync() — find the session, find the entry within it — then
+     * mutate the one field this operation is actually about (Done already has a public
+     * setter; it's been legitimately mutable since phase-01) and persist via
+     * UpdateEntryAsync(), which is just SaveChangesAsync() under the hood since entry
+     * is already tracked. */
+    public async Task<SessionEntry> MarkEntryDoneAsync(Guid sessionId, Guid entryId, bool done)
+    {
+        var sessions = await sessionRepository.GetAllAsync();
+        var session = sessions.SingleOrDefault(s => s.Id == sessionId);
+        if (session is null)
+        {
+            throw new InvalidOperationException($"No session found with id {sessionId}.");
+        }
+
+        var entry = session.Entries.SingleOrDefault(e => e.Id == entryId);
+        if (entry is null)
+        {
+            throw new InvalidOperationException($"No entry with id {entryId} found in session {sessionId}.");
+        }
+
+        entry.Done = done;
+        await sessionRepository.UpdateEntryAsync(entry);
+
+        return entry;
     }
 
     /* Pure function — no repository call at all. Derives a risk level from data already

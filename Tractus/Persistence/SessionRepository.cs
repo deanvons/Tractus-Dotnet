@@ -59,4 +59,8 @@ public class SessionRepository : EfRepository<Session>, ISessionRepository
         Context.SessionEntries.Remove(entry);
         await Context.SaveChangesAsync();
     }
+
+    // NOTE (phase-08): entry is already tracked; SaveChangesAsync() alone is enough to
+    // persist whatever property the caller already changed on it.
+    public async Task UpdateEntryAsync(SessionEntry entry) => await Context.SaveChangesAsync();
 }

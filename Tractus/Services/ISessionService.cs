@@ -5,6 +5,11 @@ namespace Tractus.Services;
 public interface ISessionService
 {
     Task<IReadOnlyList<Session>> GetAllAsync();
+
+    // NOTE (phase-08): added for SessionController's GET /{id} and DELETE /{id}
+    // actions. Entries come back eager-loaded — see SessionRepository.GetAllAsync().
+    Task<Session?> GetByIdAsync(Guid id);
+
     Task AddAsync(Session session);
     Task<int> CountAsync();
     void Delete(Session session);
@@ -17,6 +22,10 @@ public interface ISessionService
 
     // SOLUTION (phase-07 Challenge 3): the inverse of AddEntryToSessionAsync().
     Task RemoveEntryFromSessionAsync(Guid sessionId, Guid entryId);
+
+    // NOTE (phase-08): backs PATCH /Session/{sessionId}/entries/{entryId}/done.
+    // Returns the updated entry so the controller can map it straight into a response.
+    Task<SessionEntry> MarkEntryDoneAsync(Guid sessionId, Guid entryId, bool done);
 
     // Derived values — never stored, computed fresh every call.
     SiRiskLevel ComputeSiRisk(SessionEntry entry);
