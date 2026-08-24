@@ -1,19 +1,19 @@
 # Tractus.NET
 
-> **Phase 13 — Identity Chain: `sub`, Provisioning, and Owned Sessions** | Tractus.NET · Web Dev Bootcamp
+> **Phase 14 — Role-Based Access Control** | Tractus.NET · Web Dev Bootcamp
 
-`phase-12` proved a token is valid. It never asked whose token it was — every
-authenticated caller saw identical data, and `GET /Session` returned the same list to
-anyone holding any valid JWT. This branch closes both gaps `phase-12b`'s thought pieces
-raised: a caller's Keycloak identity now resolves to a real domain `User` and
-`UserProfile`, and sessions belong to someone.
+The frontend hides exercise create/update/delete controls from non-admins. Any
+authenticated user with a valid token can still call `POST /Exercise` directly — the UI
+gate is a convenience, not a security control. This branch closes that: exercise writes
+now require the `Admin` realm role specifically, enforced in the backend, regardless of
+how the request arrives.
 
-Two gaps, addressed together because they're the same underlying problem. **Gap 1:**
-`Session` has no owner — nothing to filter `GET /Session` on. **Gap 2:** a valid JWT
-proves *a* Keycloak identity is authenticated; nothing in this codebase yet connects that
-identity to a row in this database. First login has no corresponding `User` at all. You'll
-build the chain that closes both: `sub` (the token's stable identity claim) → `User` →
-`UserProfile` → `Session[]`.
+`phase-13` gave this API identity — it knows *whose* token it is. This branch gives it
+authorization at a coarser grain than ownership: not "is this your data" (that's still
+open — see [What this phase revealed](#-what-this-phase-revealed)), but "does your
+account have the role this action requires, period." Three distinct concerns, three
+different branches: `phase-12` authentication, `phase-13` identity, this one
+authorization.
 
 ---
 
@@ -52,8 +52,8 @@ build the chain that closes both: `sub` (the token's stable identity claim) → 
 | `phase-11_api_remaining-model-endpoints` | Full vertical slice for `User`, `UserProfile`, `TrainingWeek` | API completeness |
 | `phase-12_security_jwt-bearer` | JWT Bearer authentication against Keycloak | AuthN |
 | `phase-12_security_jwt-bearer-cors-fix` | CORS configuration for the frontend dev origin | None — a narrow fix |
-| `📌 phase-13_security_user-chain` | **current phase** — `sub` → `User` → `UserProfile` identity chain, JIT provisioning | Identity |
-| `phase-14_security_rbac` | Role-based access control, Keycloak realm roles → `[Authorize(Roles=...)]` | AuthZ |
+| `phase-13_security_user-chain` | `sub` → `User` → `UserProfile` identity chain, JIT provisioning | Identity |
+| `📌 phase-14_security_rbac` | **current phase** — Role-based access control, Keycloak realm roles → `[Authorize(Roles=...)]` | AuthZ |
 
 ---
 
@@ -61,182 +61,180 @@ build the chain that closes both: `sub` (the token's stable identity claim) → 
 
 ### How challenges work
 
-Additive challenges from `phase-12b` are solved in the first `SOLUTION:` commit on this
-branch's git history — though this branch is also honest that it landed second, not
-first, this time. See `review-flags.md`'s phase-13 process note for exactly what
-happened and why.
+Additive challenges from `phase-13` are solved in the first `SOLUTION:` commit on this
+branch's git history.
 
 ```bash
 git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — why `[EnableCors]` on `SessionController` wouldn't have fixed the real bug
+### Challenge 1 — is `400` the right status for "you haven't called `GET /User/me` yet"
 
-`[EnableCors]` only takes effect once an MVC action actually executes — it's part of the
-action-execution pipeline, evaluated after routing has already selected a controller and
-action. The real bug happened earlier: `AuthorizationMiddleware` rejects an
-unauthenticated request with a `401` *before* the request ever reaches a controller, let
-alone one of its attributes. An attribute can only shape a response the action it
-decorates actually produces; it has no reach into a response written by an earlier
-pipeline stage that short-circuited before the action ever ran.
+`400` is defensible, and it's what this repo already does — consistent with
+`UserService.AddAsync()`'s own `ArgumentException`-to-`400` mapping for a duplicate
+username/email, a similarly "you need to do something different" situation, not a
+permissions problem. `403` is arguably more precise (you're authenticated, you're just
+not allowed to do this *yet*), but `403` in this codebase has always meant "wrong role
+for this specific action" as of this very branch — reusing it here for "missing
+prerequisite state" would blur a distinction this phase depends on staying sharp.
 
-### Challenge 2 — supporting a second frontend origin, and the `AllowAnyOrigin()` tradeoff
+### Challenge 2 — the smallest change to close `GetById()`'s ownership gap
 
-Add the second origin explicitly: `policy.WithOrigins("http://localhost:5173",
-"https://staging.example.com")` — a named policy can list as many explicit origins as
-needed. `AllowAnyOrigin()` would work too, but it means *any* website could make a
-browser send this API a cross-origin request carrying whatever credentials that browser
-already holds for it — the explicit allow-list exists specifically to prevent an
-unrelated, potentially malicious site from riding a logged-in user's own browser session.
+Conceptually smallest: compare the session's `UserProfileId` shadow FK against the
+caller's own `UserProfile.Id` (resolved the same way `FindAllForUserAsync()` already
+does) inside the service method, return "not found" on a mismatch instead of the
+session. Mechanically, though, that comparison doesn't fit cleanly inside
+`[Authorize(Roles = "...")]` — role checks are grain-level ("can any Admin do this"), not
+resource-level ("can *this specific caller* touch *this specific row*). ASP.NET Core's
+tool for that second kind of check is a custom `IAuthorizationHandler` evaluated against
+the specific resource — genuinely more machinery than a role attribute, and, per
+`phase-plan.md`, deliberately left for a `phase-15` this repo doesn't have yet. See
+[Thought pieces for the next branch](#-thought-pieces-for-the-next-branch).
 
-### Challenge 4 — does misconfiguring CORS protect the API from a non-browser caller
+### Thought piece — does hiding a button remove the permission to call the endpoint
 
-No. CORS is enforced entirely by the browser reading the response headers a server sends
-back — `curl`, a mobile app, or another server calling this API directly never performs
-that check at all, because nothing about the HTTP request or response *makes* them check
-it. Removing this branch's CORS policy entirely wouldn't open any door that wasn't
-already open to a non-browser caller; it would only affect which *browser-based*
-JavaScript is allowed to read the response.
+No. A hidden button is a `display: none` away from a working request — anyone with
+`curl`, Postman, or their browser's own dev tools can call `POST /Exercise` directly,
+with or without the button ever existing. `[Authorize(Roles = "ADMIN")]`, enforced on the
+server regardless of how the request arrives, is the actual boundary this branch adds;
+the frontend's button-hiding is UX guidance layered on top of it, not a second copy of
+the same protection.
 
-### Thought piece — what was missing from `GET /sessions`
+### Thought piece — `GetById()`'s IDOR, and its smallest fix
 
-Exactly what this branch builds: an ownership chain from the token to the data. Without
-it, "every authenticated caller" and "the caller who created this session" were
-indistinguishable — any valid JWT was as good as any other for reading the full session
-list. `SessionService.FindAllForUserAsync()` is the fix: the query is now scoped to the
-caller's own `UserProfile`, resolved from their token, not accepted as a parameter.
+Same answer as Challenge 2 above — still open in this branch, deliberately. `phase-plan.md`
+frames closing it as the natural next phase this repo doesn't currently have; this branch
+adds role-based authorization, not resource-based authorization, and the two are
+genuinely different mechanisms in ASP.NET Core, not two strengths of the same one.
 
-### Thought piece — is "has a valid token" the same as "is allowed to see this data"
+### Thought piece — making this API care about realm roles
 
-No — and this branch's own `GetById()` action is the concrete, still-open proof. `GET
-/Session/{id}` accepts any valid token from any user and returns any session by id, with
-no ownership check at all. That's authentication (a valid token) without authorization
-(permission for *this* data) — an IDOR, left deliberately unfixed here. `phase-14` is
-where that gap actually closes.
-
-### Thought piece — using `sub`/`preferred_username` to filter a query
-
-Exactly what this branch does. `ClaimsPrincipalExtensions.GetSub()` reads `sub` off the
-token; `IUserRepository.FindBySubAsync()` resolves it to a domain `User`;
-`IUserProfileRepository.GetByUserIdAsync()` resolves that `User` to their `UserProfile`;
-`ISessionRepository.FindByUserProfileIdAsync()` filters the actual database query by that
-profile's id. Four small, composed steps — none of them magic, each one a repository
-method that already existed or a two-line addition to one that did.
+Exactly what this branch builds. `Program.cs`'s `OnTokenValidated` handler reads the raw
+`realm_access` claim, pulls its `roles` array, and adds one `ClaimTypes.Role` claim per
+role onto the validated `ClaimsIdentity` — the one piece of plumbing that turns "a role
+name inside a nested JSON claim" into something `[Authorize(Roles = "ADMIN")]` can
+actually evaluate.
 
 ---
 
 ## 💡 Why we made this decision
 
-**`sub`, not `Username` or `Email`, is the identity anchor — because it's the only one of
-the three that can't change out from under you.** A user can update their email or
-`preferred_username` in Keycloak's own admin console at any time; `sub` never changes for
-as long as that Keycloak account exists. Resolving identity by anything else means a
-routine profile edit in Keycloak could silently orphan a user from their own training
-history in this database. `User.Sub` gets a real, unique database index for exactly this
-reason — it's the one column in this identity chain that's allowed to be the single
-source of truth.
+**`OnTokenValidated` is plumbing, replacing something you'd otherwise have to write by
+hand on every protected action.** Without it, `HttpContext.User` still has every claim
+the token carries, `realm_access` included — but as one opaque JSON-string claim, not
+individual roles. `[Authorize(Roles = "ADMIN")]` has no idea how to parse that structure;
+without this transformation, every role check in this codebase would need its own
+hand-rolled JSON parsing inline, repeated at every action that cares about a role. One
+event handler, run once per validated token, replaces all of that.
 
-**`Sub` belongs on `User`, not `UserProfile` — the split `phase-10` made for an
-unrelated reason turns out to be exactly the right shape for this one too.** `User` was
-always the identity anchor; `UserProfile` was always app-specific training context. A
-second identity provider, or a second profile type, would only ever need to duplicate the
-`Sub` mapping if it lived on `UserProfile` instead — keeping it on `User` means the
-identity chain has exactly one anchor point, not one per profile type that might ever
-exist.
+**ASP.NET Core's `[Authorize]` family has no equivalent of Spring's
+`@EnableMethodSecurity` opt-in switch — a real, narrow win worth naming honestly.**
+Spring Security's `@PreAuthorize` is inert unless `@EnableMethodSecurity` is present on a
+config class — annotations that compile and run with silently zero effect if that one
+line is missing, a failure mode the Java branch documents as genuinely hard to notice.
+ASP.NET Core has no second flag to forget: once `app.UseAuthorization()` is in the
+pipeline (added back in `phase-12`, not this one), every `[Authorize]` attribute —
+including `Roles = "ADMIN"` — is live immediately. This is the third real ecosystem gap
+this port has hit, and it happens to run in .NET's favor here — not because one
+framework is generally better, but because this specific footgun doesn't have a .NET
+equivalent. `phase-04`'s implicit-registration risk and `phase-09`'s lost Flyway
+discipline are real gaps that run the other way.
 
-**The owner is resolved from the token, server-side, on every write — never accepted as
-a client-supplied field.** `SessionRequest` has no `userProfileId` field, and
-`SessionService.CreateForUserAsync()` doesn't take one either — it takes a `sub`,
-extracted from `HttpContext.User` in the controller, and resolves the owning profile
-itself. There is no field anywhere in this chain a client could tamper with to create a
-session under someone else's profile; the possibility doesn't exist in the API's shape,
-not just in its validation.
+**Case sensitivity is not a footnote — it's the actual bug this branch shipped with
+until real testing caught it.** `ClaimsPrincipal.IsInRole()` does an ordinal,
+case-sensitive comparison. This realm's role is `"ADMIN"`; the first version of every
+`[Authorize(Roles = "Admin")]` attribute in this branch used the title-case spelling
+`phase-plan.md`'s own prose uses throughout. It compiled. It looked correct on review. It
+403'd a token that genuinely held the role. See
+[What this phase revealed](#-what-this-phase-revealed) for the full story — this is
+exactly the "easy to get wrong silently" cost named below, caught only because a real
+token was actually tested against it.
 
 ```mermaid
-flowchart LR
-    JWT["JWT (sub claim)"] -->|"ClaimsPrincipalExtensions.GetSub()"| Sub["string sub"]
-    Sub -->|"IUserRepository.FindBySubAsync()"| User["User"]
-    User -->|"IUserProfileRepository.GetByUserIdAsync()"| Profile["UserProfile"]
-    Profile -->|"ISessionRepository.FindByUserProfileIdAsync()"| Sessions["Session[]\n(owner-scoped)"]
+sequenceDiagram
+    participant KC as Keycloak token
+    participant OTV as OnTokenValidated
+    participant Identity as ClaimsIdentity
+    participant Authz as [Authorize(Roles = "ADMIN")]
+
+    KC->>OTV: realm_access: {"roles": ["ADMIN", ...]}
+    OTV->>Identity: AddClaim(ClaimTypes.Role, "ADMIN") per role
+    Identity->>Authz: IsInRole("ADMIN") — ordinal, case-sensitive
+    Authz-->>Authz: exact match required, or 403
 ```
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- **`Tractus/Domain/User.cs`** — gains `Sub` (nullable `string`), set once at
-  provisioning and never changed. `TractusDbContext` adds a real unique index on it —
-  the first identity-related column in this repo to get one.
-- **`Migrations/AddUserSub`** — the migration for the column and its index, applied
-  against the real Postgres database, same as every migration since `phase-09`.
-  `Tractus/Domain/SessionEntry.cs` is untouched — the Java branch's equivalent commit
-  also relaxes some of its `NOT NULL` columns, an unrelated fix this port didn't inherit;
-  see `review-flags.md`.
-- **`Tractus/Security/ClaimsPrincipalExtensions.cs`** — new. `GetSub()` is the one place
-  in this codebase that reads the literal `"sub"` claim name.
-- **`IUserRepository.FindBySubAsync()`** — resolves a `sub` to a domain `User`.
-- **`IUserService.FindOrProvisionAsync(ClaimsPrincipal)`** — idempotent JIT
-  provisioning: first call for a given `sub` creates a `User` + linked `UserProfile`
-  from the token's claims; every later call just resolves and returns them.
-- **`GET /User/me`** — new endpoint, no route parameter at all. Identity comes entirely
-  from the token, calls `FindOrProvisionAsync()`, returns `UserWithProfileResponse`.
-- **`ISessionRepository.AddForUserProfileAsync()` / `FindByUserProfileIdAsync()`** —
-  set and query the shadow `UserProfileId` FK on `Session` directly, the same
-  ChangeTracker technique `TrainingWeekRepository.AssignSessionAsync()` established in
-  `phase-11`.
-- **`SessionController.GetAll()`/`Create()`** — now resolve the caller's `sub` and route
-  through `SessionService.FindAllForUserAsync()`/`CreateForUserAsync()` instead of the
-  unscoped methods. `GetById()` is untouched — deliberately; see
-  [What to notice in the code](#-what-to-notice-in-the-code).
+- **`Tractus/Program.cs`** — `AddJwtBearer`'s options now include an `Events.
+  OnTokenValidated` handler: reads `realm_access.roles` off the validated token and adds
+  a `ClaimTypes.Role` claim per role.
+- **`Tractus/Controllers/ExerciseController.cs`** — `Create()`, `Update()` (new — see
+  below), and `DeleteById()` are now `[Authorize(Roles = "ADMIN")]`. `GetAll()`/
+  `GetById()` stay `[AllowAnonymous]`, unchanged. `Reclassify()` stays plain
+  `[Authorize]` — `phase-plan.md` names only the three above for the role restriction.
+- **`PUT /Exercise/{id}`** — new. A full-replace update, matching the Java branch's own
+  addition in this phase — `phase-plan.md` names it explicitly alongside `Create`/
+  `DeleteById` as one of the three role-restricted actions, so it's added here rather
+  than deferred.
+- **`IExerciseRepository.ExistsAsync()`/`IExerciseService.ExistsAsync()`** — new,
+  backing `PUT`'s existence check. Not `GetByIdAsync()` — see
+  [What this phase revealed](#-what-this-phase-revealed) for the real bug that caused.
+- **`AccessController.TokenClaims()`** — fixed, not just extended. See
+  [What this phase revealed](#-what-this-phase-revealed).
 
 ---
 
 ## 🏆 The abstraction we earned
 
-> Every controller in this repo *except* `SessionController` and `UserController` is
-> completely untouched by this branch — `ExerciseController`, `UserProfileController`,
-> `TrainingWeekController`, every repository and service for those entities, every DTO,
-> every mapping extension. The identity chain only had to reach the two places that
-> actually needed it. `HttpContext.User` is read in exactly two controller methods; every
-> other layer works with plain domain objects and a plain `string sub`, with no idea a
-> `ClaimsPrincipal` exists anywhere in the request. That's the concrete payoff of keeping
-> the service layer decoupled from ASP.NET Core's security types — traced all the way
-> back to `SessionService`'s constructor, which still doesn't know what a JWT is.
+> **Benefit:** `[Authorize(Roles = "ADMIN")]` — one attribute — enforces the rule exactly
+> at the point of use, colocated with the endpoint it protects. Nothing about
+> `ExerciseService`, `IExerciseRepository`, or any other controller in this repo needed
+> to change shape to make room for it.
+>
+> **Cost, and this branch shipped a live example of it, not a hypothetical:** the
+> claims-transformation step is easy to get wrong silently. If Keycloak's role claim path
+> ever changes, or — as actually happened while building this branch — the role name in
+> an `[Authorize(Roles=...)]` attribute doesn't exactly match the realm's real role name,
+> the attribute simply never matches. Every admin call 403s, with nothing obviously
+> broken to point at — no exception, no log entry calling out a mismatch, just a
+> permissions check that silently never succeeds.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Explain** the difference between authentication (is the token valid?) and identity
-  (whose token is it?) — `phase-12` answered the first question; this branch answers the
-  second.
-- **Discuss** why `Sub` belongs on `User` and not `UserProfile` — see
-  [Why we made this decision](#-why-we-made-this-decision).
-- **Justify** why the session owner is resolved server-side from the token and never
-  accepted as a field in the request body.
+- **Explain** the difference between authentication (valid token?), identity (whose
+  token?), and authorization (allowed to do this?) as three distinct concerns —
+  `phase-12`, `phase-13`, and this branch, respectively.
+- **Discuss** why frontend role checks are not security controls — see this branch's own
+  thought-piece answer above.
+- **Discuss** why ASP.NET Core's default JWT handling doesn't understand Keycloak's
+  `realm_access.roles` claim out of the box, and what `OnTokenValidated` does about it.
+- **Justify** enforcing roles in the backend rather than trusting the frontend to hide a
+  button — the frontend's UI gate and this branch's `[Authorize(Roles=...)]` protect
+  against two different things, and only one of them is a security boundary.
 
 ### Apply
-- **Extract** the `sub` claim from an authenticated `ClaimsPrincipal` via a small,
-  centralized extension method, rather than reading `HttpContext.User` directly wherever
-  identity is needed.
-- **Implement** an idempotent provisioning endpoint — create on first access, resolve on
-  every subsequent access, same response shape either way.
-- **Trace and reproduce** the full ownership chain from JWT to session:
-  `sub` → `User` → `UserProfile` → `Session[]`.
+- **Implement** a claims-transformation step that turns a nested `realm_access.roles`
+  claim into individual `ClaimTypes.Role` claims `[Authorize(Roles=...)]` can evaluate.
+- **Annotate** controller actions with `[Authorize(Roles = "ADMIN")]` and verify `403`
+  for a valid, correctly-authenticated caller who simply lacks the role.
 
 ### Analyze
-- **Examine** what changed in `SessionService` versus what didn't — the constructor
-  gained two dependencies and two methods gained a `sub` parameter; every existing
-  method, and the controller's overall shape, stayed exactly as it was.
-- **Identify** where `GetById()` still has no ownership check, and why that's left as-is
-  in this branch rather than fixed alongside everything else.
+- **Trace** the path of a role from the Keycloak token, through `realm_access.roles`,
+  through `OnTokenValidated`, to the `ClaimTypes.Role` claim `[Authorize(Roles=...)]`
+  actually checks.
+- **Examine** what happens if `OnTokenValidated` is removed entirely — does the build
+  fail? Does a test fail? Does anything fail *visibly*? See Challenge 1 below.
 
 ### Evaluate
-- **Assess** why returning `User` with `UserProfile` nested inside from `GET /User/me`
-  (rather than returning just the `UserProfile`) is the right shape, given that the
-  provisioning logic itself lives at the `User` level.
+- **Assess** the difference between ASP.NET Core's direct role-name matching and Spring's
+  implicit `"ROLE_"`-prefixed `hasRole()` convention — are they equivalent, and which is
+  more readable? See Challenge 2 below.
 
 ---
 
@@ -244,103 +242,100 @@ flowchart LR
 
 | Concept | Plain English |
 |---|---|
-| **`sub` claim** | Keycloak's stable, opaque, unique identifier for a user — unlike a username or email, it never changes for the life of that Keycloak account. |
-| **JIT (just-in-time) provisioning** | Creating a domain record for an identity the first time it's seen, instead of requiring a separate registration step before that identity can be used. |
-| **Idempotent endpoint** | An endpoint safe to call repeatedly with the same result — `GET /User/me` provisions on the first call and simply resolves on every call after, with no duplicate rows and no visible difference in its response shape. |
-| **IDOR (Insecure Direct Object Reference)** | A request that's authenticated but not authorized — a valid caller reaching data that isn't theirs, simply because they supplied a valid id. `GetById()` in this branch is a live, deliberate example. |
-| **Owner-scoped query** | A query filtered to the caller's own data, using an identity resolved from their own token — never from a parameter a client could alter. |
+| **Claims transformation** | Adding or reshaping claims on an already-validated `ClaimsIdentity`, after signature verification but before the request reaches authorization. |
+| **`ClaimTypes.Role`** | The specific claim type `[Authorize(Roles=...)]` checks by default — a claim of any other type, however similarly named, is invisible to it. |
+| **Role-based authorization (RBAC)** | "Does this caller's account have the role this action requires" — a property of the account, independent of which specific resource is being acted on. |
+| **Resource-based / ownership authorization** | "Is this caller allowed to touch *this specific row*" — a different, finer-grained question RBAC alone doesn't answer. `GetById()`'s still-open IDOR is a live example of the gap between the two. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Security/ClaimsPrincipalExtensions.cs`](Tractus/Security/ClaimsPrincipalExtensions.cs)**
-The one file in this codebase that reads a claim name as a literal string. Everything
-past `GetSub()`'s return value is a plain `string`, then a resolved domain object — no
-other file imports `System.Security.Claims` except the two controllers that call this
-method and `UserService.FindOrProvisionAsync()`, which reads `preferred_username`/`email`
-directly since it's their only call site.
+**[`Tractus/Program.cs`](Tractus/Program.cs)**
+The `OnTokenValidated` handler is the whole claims-transformation story in one place —
+read it alongside the sequence diagram above. Notice what it does *not* do: it never
+reads a specific role by name, never decides who's allowed to do what. It only reshapes
+claims; every actual authorization decision stays in the controllers, where
+`[Authorize(Roles=...)]` lives.
 
-**[`Tractus/Services/UserService.cs`](Tractus/Services/UserService.cs)**
-`FindOrProvisionAsync()` is the JIT-provisioning logic. Compare its two branches — the
-"already exists" path does one read and no writes; the "first login" path does two
-writes (`User`, then `UserProfile`) inside the same method, with nothing external
-coordinating them.
+**[`Tractus/Controllers/ExerciseController.cs`](Tractus/Controllers/ExerciseController.cs)**
+`Create()`, `Update()`, `DeleteById()` — three matching `[Authorize(Roles = "ADMIN")]`
+attributes, and a class-level comment explaining exactly why the value is `"ADMIN"`, all
+caps, not the `"Admin"` this branch's own first draft used.
 
-**[`Tractus/Services/SessionService.cs`](Tractus/Services/SessionService.cs)**
-`ResolveProfileAsync()` is a private helper both new public methods share — `sub` → `User`
-→ `UserProfile`, throwing `ArgumentException` (not `InvalidOperationException`) when the
-caller hasn't provisioned yet, because that's genuinely something the caller can fix
-(call `GET /User/me`), not a "this id doesn't exist" lookup miss.
+**[`Tractus/Persistence/ExerciseRepository.cs`](Tractus/Persistence/ExerciseRepository.cs)**
+`ExistsAsync()`'s comment is worth reading in full — a real EF Core tracking conflict,
+not a hypothetical, caused by an existence check and an `Update()` call disagreeing about
+which tracked instance owns a given key.
 
-**[`Tractus/Persistence/SessionRepository.cs`](Tractus/Persistence/SessionRepository.cs)**
-`AddForUserProfileAsync()` sets the shadow `"UserProfileId"` property directly through
-the change tracker, before the session is ever saved — compare this to
-`TrainingWeekRepository.AssignSessionAsync()` from `phase-11`, which does the same thing
-to an *already-persisted* session. This is the same technique applied one step earlier in
-an entity's lifecycle.
-
-**[`Tractus/Controllers/SessionController.cs`](Tractus/Controllers/SessionController.cs)**
-`GetAll()` and `Create()` both now start with `User.GetSub()`. `GetById()` is completely
-unchanged from `phase-12` — read its comment for exactly why that's deliberate, not an
-oversight.
+**[`Tractus/Controllers/AccessController.cs`](Tractus/Controllers/AccessController.cs)**
+`TokenClaims()` changed shape from `phase-12` — compare the two versions in git history.
+The fix (`GroupBy` instead of a flat `ToDictionary`) is small; the reason it was needed
+is the more interesting part.
 
 ---
 
 ## 🔗 What this phase revealed
 
-> **LEARNING MOMENT:** One real bug surfaced immediately on first use, not from reading
-> documentation ahead of time.
+> **LEARNING MOMENT:** Three real, independent bugs, all caught only once this branch was
+> tested against a genuinely admin-role-holding token and a genuinely non-admin one —
+> none of them visible from reading the code alone.
 >
-> **ASP.NET Core silently renames several standard JWT claims by default.**
-> `ClaimsPrincipalExtensions.GetSub()` threw `"Token has no sub claim"` against a real,
-> valid Keycloak token — one whose raw payload, decoded directly in `phase-12`'s own
-> verification work, plainly contained `"sub"`. The cause: the JWT Bearer handler's
-> default inbound claim mapping
-> (`JwtSecurityTokenHandler.DefaultInboundClaimTypeMap`) rewrites several claim types to
-> legacy XML/SOAP-style URIs before they ever reach `ClaimsPrincipal` — `"sub"` becomes
-> `"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier"`, `"email"`
-> becomes `".../emailaddress"`, and so on. `principal.FindFirst("sub")` was looking for a
-> claim type that, by the time it reached this code, simply wasn't spelled that way
-> anymore. This exact remapping was already visible — un-diagnosed — in `phase-12b`'s own
-> `/token-claims` diagnostic output; at the time it looked like unremarkable noise. It
-> turned out to be the seed of this phase's actual bug.
+> **A case-sensitivity mismatch silently 403'd a token that actually had the role.**
+> `phase-plan.md`'s own prose refers to the role as "Admin" everywhere. The live Keycloak
+> realm's actual role, confirmed via its admin API, is `"ADMIN"`. `IsInRole()` compares
+> ordinally — `"Admin"` never matches `"ADMIN"`. Every write action 403'd, and a 403 from
+> a correctly-configured caller looks identical to a 403 from a genuinely unauthorized
+> one — exactly the silent-failure cost this branch's own "Abstraction we earned" section
+> warns about, demonstrated rather than just described.
 >
-> **Fix:** `options.MapInboundClaims = false;`, added to `Program.cs`'s `AddJwtBearer`
-> block. Every claim now keeps its literal Keycloak name — `"sub"`,
-> `"preferred_username"`, `"email"` — matching both this repo's own code and the Java
-> branch's identically-shaped `jwt.getClaimAsString("email")` calls. Verified with a real
-> token before and after: `GET /User/me` returned `404` ("Token has no sub claim")
-> before the fix, `200` with correct first-login provisioning after it.
+> **`GET /token-claims` (built in `phase-12`) broke the first time a real multi-role
+> token hit it.** This branch's `OnTokenValidated` handler adds one `ClaimTypes.Role`
+> claim per Keycloak role — correct — but the existing diagnostic endpoint's
+> `ToDictionary(claim => claim.Type, ...)` assumed every claim type was unique, true when
+> it was written, no longer true once a caller has more than one role. Fixed by grouping
+> claims by type and returning every value for a type as an array.
+>
+> **`PUT /Exercise/{id}` failed with a raw EF Core tracking-conflict message.** The
+> existence check called `GetByIdAsync()` (tracks its result via `FindAsync()`), then a
+> brand-new `Exercise` instance with the same id was built for `Update()` — EF Core
+> refused to track a second instance for a key it already had one for. Fixed with a
+> dedicated `ExistsAsync()`, backed by `AnyAsync()`, which never tracks anything at all.
 
 ---
 
 ## ▶️ Running this branch
 
-Requires the same running Postgres and Keycloak instances as `phase-12`/`phase-12b`.
-This branch adds one new migration:
+Requires the same running Postgres and Keycloak instances as `phase-13`. No new
+migrations.
 
 ```
 dotnet build
-dotnet ef database update --project Tractus
 dotnet run --project Tractus
 ```
 
-Get a token from Keycloak the same way as `phase-12` (see that branch's README), then:
+Get two tokens from Keycloak — one for an account with the `ADMIN` realm role, one
+without (ask whoever manages your realm to assign it, or use Keycloak's own admin
+console under the account's Role mapping tab):
 
 ```bash
-# First call — provisions a new User + UserProfile from the token's claims
-curl http://localhost:5000/User/me -H "Authorization: Bearer <access_token>"
+# Public, no token needed
+curl http://localhost:5000/Exercise
 
-# Second call — resolves the same User + UserProfile, no new row created
-curl http://localhost:5000/User/me -H "Authorization: Bearer <access_token>"
+# Non-admin token — 403
+curl -X POST http://localhost:5000/Exercise -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <non-admin-token>" \
+  -d '{"name":"Test","category":"Test","movementPattern":"Test","primaryMuscle":"Test","movementPredictability":"Controlled"}'
 
-# Owner-scoped — only sessions belonging to this caller
-curl -X POST http://localhost:5000/Session -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <access_token>" -d '{"date":"2026-01-05"}'
-curl http://localhost:5000/Session -H "Authorization: Bearer <access_token>"
+# Admin token — 201
+curl -X POST http://localhost:5000/Exercise -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <admin-token>" \
+  -d '{"name":"Test","category":"Test","movementPattern":"Test","primaryMuscle":"Test","movementPredictability":"Controlled"}'
 
-# A different caller's token sees an empty list here, not the session above
+# Full replace — admin token, 200
+curl -X PUT http://localhost:5000/Exercise/<id> -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <admin-token>" \
+  -d '{"name":"Updated","category":"Updated","movementPattern":"Updated","primaryMuscle":"Updated","movementPredictability":"Dynamic"}'
 ```
 
 ```
@@ -355,49 +350,52 @@ construction and mutation rules only, nothing over HTTP.
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-`SessionService.ResolveProfileAsync()` throws `ArgumentException` when a caller hasn't
-provisioned yet, mapped to `400` by `GlobalExceptionHandler`. Is `400` the right status
-code for "you haven't called `GET /User/me` yet," or would `403`/`404` be more
-defensible? Argue for your answer.
+Comment out `Program.cs`'s `OnTokenValidated` handler entirely and rebuild. Does the
+build fail? Does `dotnet test` fail? Call `POST /Exercise` with a token that genuinely
+holds the `ADMIN` role — what actually happens, and how would you know something was
+wrong without already knowing what you just removed?
 
-**Challenge 2 — Analytical**
-`GetById()` still has no ownership check — any authenticated caller can read any session
-by id. Given everything this branch already built (`GetSub()`, the profile-resolution
-chain), what's the smallest change that would close this gap? You don't need to implement
-it — `phase-14` does — but describe exactly what it would touch.
+**Challenge 2 — Evaluate**
+Spring Security's `hasRole('ADMIN')` implicitly checks for an authority stored as
+`"ROLE_ADMIN"` — the `"ROLE_"` prefix is invisible at the call site.
+`[Authorize(Roles = "ADMIN")]` has no equivalent prefix convention; the string you write
+is the string that's checked. Are these two approaches equivalent in what they express?
+Which is more readable to someone who's never seen either framework before?
 
 **Challenge 3 — Additive**
-`UserController.Create()` (`POST /User`) still lets anyone register a `User` with no
-`Sub` at all — a legitimate path for a user who hasn't logged in via Keycloak yet. Add a
-guard in `UserService.FindOrProvisionAsync()`'s "first login" path: if `FindByUsernameAsync()`
-or `FindByEmailAsync()` already finds a match for the token's `preferred_username`/`email`
-(a `User` created manually, with `Sub` still `null`), decide and implement what should
-happen — should the existing row have its `Sub` filled in, or should this be treated as a
-conflict? Justify whichever you choose.
+This realm also has a plain `USER` role (every registered account gets it via
+`default-roles-tractus`). Pick an action on any controller in this repo that currently
+allows any authenticated caller, and restrict it to `[Authorize(Roles = "USER,ADMIN")]`
+instead — then verify with curl that a token with neither role is rejected.
 
-**Challenge 4 — Additive (stretch)**
-`FindOrProvisionAsync()`'s "first login" path does two writes — `User`, then
-`UserProfile` — as two separate `AddAsync()` calls, each with its own
-`SaveChangesAsync()` underneath. Nothing here has taught you how to wrap both in a single
-database transaction yet — that's genuinely new territory for this repo, not something
-you've seen a pattern for in an earlier phase. Research EF Core's
-`DbContext.Database.BeginTransactionAsync()` and use it to make both writes atomic, so a
-failure between them can't leave a `User` row with no matching `UserProfile`.
+**Challenge 4 — Analytical**
+This branch's own `[Authorize(Roles = "Admin")]` — title case — compiled cleanly and
+403'd a real admin token, caught only by testing. Would `[Authorize(Roles = "admin")]`
+(all lowercase) have failed the exact same way, for the exact same reason? Explain why
+"it looks like it should match" isn't good enough here.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. The frontend hides admin-only buttons and pages from regular users. Does hiding a
-   button remove the permission to call the underlying endpoint directly?
-2. `GetById()`'s IDOR has been visible and documented since this branch's own commit
-   comments. What's the smallest, most direct fix — and does it look anything like what
-   you sketched for Challenge 2 above?
-3. Keycloak already knows about realm roles (you may have seen `realm_access` in
-   `phase-12b`'s `/token-claims` output). What would it take for this API to actually
-   care which role a caller has, not just whether they're authenticated at all?
+This is the last phase in this repo's current plan — there's no `phase-15` branch to
+carry these into yet. They're left here the way `phase-plan.md` itself frames them: real
+open questions this repo doesn't currently answer, not rhetorical ones.
+
+1. `GetById()`'s IDOR has been visible and named since `phase-13`. Resource-based
+   authorization — comparing a session's owner against the caller, via a custom
+   `IAuthorizationHandler` — is the concrete mechanism ASP.NET Core offers for closing it.
+   If you built it, what exactly would the "requirement" being evaluated compare, and
+   where would it need to run relative to `[Authorize(Roles=...)]`?
+2. Every role in this repo is a static property of a Keycloak account — you either have
+   `ADMIN` or you don't, everywhere, all the time. What would need to change if a role
+   could apply differently per resource (an admin of one training group, not another)?
+3. `[Authorize(Roles = "ADMIN")]` is evaluated fresh on every request, against whatever
+   the current token says. If an admin's role were revoked in Keycloak right now, would a
+   token already issued to them stop working immediately, only once it expires, or never
+   until something else forces a refresh?
 
 ---
 
-*Previous branch: `phase-12_security_jwt-bearer-cors-fix`*
-*Next branch: `phase-14_security_rbac`*
+*Previous branch: `phase-13_security_user-chain`*
+*Next branch: none — this is the last phase in the current plan.*
