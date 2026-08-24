@@ -1,6 +1,5 @@
-using System.Data.Common;
+using System.Reflection;
 using System.Text.Json.Serialization;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Tractus;
 using Tractus.Persistence;
@@ -24,27 +23,26 @@ builder.Services.AddControllers()
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
-/* NOTE: AddSingleton here, not AddScoped — unchanged reasoning from phase-04. SQLite's
- * ":memory:" database only exists for the lifetime of the one connection that created
- * it, so this app needs exactly one connection, alive for the whole process. See the
- * phase-04 README's "A note on the DbConnection lifetime" for the full argument — it
- * still applies, even though EF Core is now what talks to this connection instead of
- * raw ADO.NET code. */
-builder.Services.AddSingleton<DbConnection>(_ =>
+// NOTE (phase-09): AddEndpointsApiExplorer() is what lets Swashbuckle discover the
+// controllers' routes at all; AddSwaggerGen() generates the OpenAPI document from them.
+// IncludeXmlComments() is what turns the /// summaries on controllers and DTOs into the
+// text Swagger UI actually renders — see Tractus.csproj for GenerateDocumentationFile.
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
 {
-    var connection = new SqliteConnection("Data Source=:memory:");
-    connection.Open();
-    return connection;
+    var xmlFile = $"{Assembly.GetExecutingAssembly().GetName().Name}.xml";
+    options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, xmlFile));
 });
 
-/* AddDbContext registers TractusDbContext itself as Scoped — EF Core's own idiomatic
- * default, and the same lifetime the repositories below use. Every scope gets its own
- * DbContext instance, but every DbContext instance is configured against the same
- * singleton DbConnection above, so they all talk to the same in-memory database. */
-builder.Services.AddDbContext<TractusDbContext>((serviceProvider, options) =>
-{
-    options.UseSqlite(serviceProvider.GetRequiredService<DbConnection>());
-});
+/* NOTE (phase-09): the singleton DbConnection/SqliteConnection registration that lived
+ * here since phase-04 is gone. That workaround existed only because SQLite's ":memory:"
+ * database dies when its one connection closes — Postgres has no such constraint.
+ * AddDbContext now takes a connection string, and EF Core/Npgsql manage their own
+ * connection pooling underneath, the idiomatic way. See the phase-09 README's "Why we
+ * made this decision" for the full story of why this simplification only became
+ * possible now. */
+builder.Services.AddDbContext<TractusDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 
 // NOTE: AddScoped is the idiomatic repository lifetime — one instance per scope, now
 // genuinely one instance per HTTP request, the lifetime this was always building toward.
@@ -63,19 +61,26 @@ var app = builder.Build();
 // catch exceptions those stages might throw.
 app.UseExceptionHandler();
 
+// NOTE (phase-09): Swagger UI only in Development — an OpenAPI spec exposing every
+// endpoint isn't something a production deployment necessarily wants public by default.
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
 app.UseHttpsRedirection();
 
 app.MapControllers();
 
-/* NOTE (phase-08): DomainWiringDemo and CatalogueSummary are gone — this scope now only
- * exists to build the schema once at startup, the same job it always did underneath the
- * console-harness demo. Every HTTP request that follows gets its own scope, created
- * implicitly by ASP.NET Core, the same way this explicit one was created by hand in
- * every phase since phase-04. */
+/* NOTE (phase-09): EnsureCreated() is gone — Migrate() applies whatever migrations exist
+ * in Tractus/Migrations/ (scaffolded via `dotnet ef migrations add`) that haven't been
+ * applied to this database yet, tracked in the __EFMigrationsHistory table. This scope
+ * still only exists to run that once at startup, same job EnsureCreated() did before it. */
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<TractusDbContext>();
-    dbContext.Database.EnsureCreated();
+    dbContext.Database.Migrate();
 }
 
 app.Run();
