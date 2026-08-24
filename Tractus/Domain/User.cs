@@ -57,5 +57,15 @@ public class User
     {
     }
 
+    /* SOLUTION (phase-13 Challenge 3): the one sanctioned way to link an existing User
+     * (created manually via POST /User, Sub still null) to a Keycloak identity —
+     * mutation stays a named, intentional operation, same reasoning as
+     * Exercise.Reclassify(). Only valid going from null to a value; UserService never
+     * calls this on a User that already has a Sub. */
+    public void LinkToKeycloakIdentity(string sub)
+    {
+        Sub = sub;
+    }
+
     public override string ToString() => $"User{{Username='{Username}', Email='{Email}'}}";
 }
