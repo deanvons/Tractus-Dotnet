@@ -13,7 +13,11 @@ namespace Tractus.Controllers;
  *
  * Every action here is short: bind, call the service, map, return. No business logic —
  * if a validation rule or a derivation ends up in this class, it belongs in
- * IExerciseService instead. */
+ * IExerciseService instead.
+ *
+ * NOTE (phase-09): the /// comments below are what Swagger UI actually renders for each
+ * endpoint — open /swagger and compare. Block comments (the kind used everywhere else in
+ * this file and this repo) are invisible to Swashbuckle; only XML doc comments are read. */
 [ApiController]
 [Route("[controller]")]
 public class ExerciseController : ControllerBase
@@ -25,6 +29,12 @@ public class ExerciseController : ControllerBase
         this.exerciseService = exerciseService;
     }
 
+    /// <summary>
+    /// Returns every exercise in the catalogue, optionally filtered by category or
+    /// movement pattern. At most one filter is applied — category takes precedence.
+    /// </summary>
+    /// <param name="category">Optional. Matches <see cref="Exercise.Category"/> exactly.</param>
+    /// <param name="movementPattern">Optional. Matches <see cref="Exercise.MovementPattern"/> exactly.</param>
     // [FromQuery] binding — both parameters are optional; omitting both returns
     // everything. Only one filter is applied at a time, matching the Java branch's
     // if/else-if chain over the same three query parameters (this port only carries
@@ -43,6 +53,8 @@ public class ExerciseController : ControllerBase
         return Ok(exercises.Select(e => e.ToResponse()));
     }
 
+    /// <summary>Returns a single exercise by id, or 404 if no exercise has that id.</summary>
+    /// <param name="id">The exercise's id.</param>
     // [FromRoute] binding — [ApiController] infers this from the route template even
     // without the attribute; it's written explicitly here for the code goal it's
     // demonstrating, not because ASP.NET Core requires it.
@@ -53,6 +65,9 @@ public class ExerciseController : ControllerBase
         return exercise is null ? NotFound() : Ok(exercise.ToResponse());
     }
 
+    /// <summary>Adds a new exercise to the catalogue.</summary>
+    /// <param name="request">The exercise to create. Every field is required.</param>
+    /// <returns>201 Created, with the new exercise in the body and its location in the Location header.</returns>
     [HttpPost]
     public async Task<ActionResult<ExerciseResponse>> Create([FromBody] ExerciseRequest request)
     {
@@ -66,6 +81,9 @@ public class ExerciseController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = exercise.Id }, exercise.ToResponse());
     }
 
+    /// <summary>Deletes an exercise by id.</summary>
+    /// <param name="id">The exercise's id.</param>
+    /// <returns>204 No Content on success, 404 if no exercise has that id.</returns>
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteById([FromRoute] Guid id)
     {
@@ -79,6 +97,9 @@ public class ExerciseController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Changes an exercise's category. Every other field is left unchanged.</summary>
+    /// <param name="id">The exercise's id.</param>
+    /// <param name="request">The new category.</param>
     // SOLUTION (phase-08 Challenge 3): PATCH — changes one field on a resource that
     // already fully exists, the same reasoning as SessionController's mark-done action.
     [HttpPatch("{id}/category")]

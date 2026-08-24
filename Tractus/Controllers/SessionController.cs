@@ -20,6 +20,7 @@ public class SessionController : ControllerBase
         this.sessionService = sessionService;
     }
 
+    /// <summary>Returns every session, with its entries and each entry's SiRisk.</summary>
     [HttpGet]
     public async Task<ActionResult<IEnumerable<SessionResponse>>> GetAll()
     {
@@ -27,6 +28,8 @@ public class SessionController : ControllerBase
         return Ok(sessions.Select(session => session.ToResponse(sessionService.ComputeSiRisk)));
     }
 
+    /// <summary>Returns a single session by id, or 404 if no session has that id.</summary>
+    /// <param name="id">The session's id.</param>
     [HttpGet("{id}")]
     public async Task<ActionResult<SessionResponse>> GetById([FromRoute] Guid id)
     {
@@ -34,6 +37,8 @@ public class SessionController : ControllerBase
         return session is null ? NotFound() : Ok(session.ToResponse(sessionService.ComputeSiRisk));
     }
 
+    /// <summary>Starts a new, empty session on the given date.</summary>
+    /// <param name="request">The session's date.</param>
     [HttpPost]
     public async Task<ActionResult<SessionResponse>> Create([FromBody] SessionRequest request)
     {
@@ -42,6 +47,9 @@ public class SessionController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = session.Id }, session.ToResponse(sessionService.ComputeSiRisk));
     }
 
+    /// <summary>Adds a new entry to an existing session.</summary>
+    /// <param name="id">The session's id.</param>
+    /// <param name="request">The exercise and prescription for the new entry.</param>
     /* POST, not PUT — adding to a collection, not replacing the session. The session
      * itself isn't being replaced; a new entry is being appended to it.
      * POST /Session/{id}/entries is the idiomatic REST shape for appending to a
@@ -56,6 +64,10 @@ public class SessionController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id }, session!.ToResponse(sessionService.ComputeSiRisk));
     }
 
+    /// <summary>Marks a session entry done or not done.</summary>
+    /// <param name="sessionId">The session's id.</param>
+    /// <param name="entryId">The entry's id.</param>
+    /// <param name="request">The new done state.</param>
     /* PATCH, not PUT — see the phase-08 README's Evaluate goal. Marking an entry done
      * changes one field on an entry that already fully exists; PUT implies replacing
      * the whole resource. MarkDoneRequest carries only the field actually changing. */
@@ -67,6 +79,9 @@ public class SessionController : ControllerBase
         return Ok(entry.ToResponse(sessionService.ComputeSiRisk(entry)));
     }
 
+    /// <summary>Deletes a session, and (via cascade delete) every entry it contains.</summary>
+    /// <param name="id">The session's id.</param>
+    /// <returns>204 No Content on success, 404 if no session has that id.</returns>
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteById([FromRoute] Guid id)
     {
@@ -80,6 +95,8 @@ public class SessionController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Returns a count of entries at each SiRisk level for one session.</summary>
+    /// <param name="sessionId">The session's id.</param>
     // SOLUTION (phase-08 Challenge 5, stretch): a thin pass-through to
     // ISessionService.SummarizeSiRiskAsync() — the controller's entire job here is
     // still just bind, call the service, return.
