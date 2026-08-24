@@ -14,6 +14,17 @@ public interface IExerciseService
     Task<Exercise?> GetByIdAsync(Guid id);
 
     Task AddAsync(Exercise exercise);
+
+    // NOTE (phase-14): backs the new PUT /Exercise/{id} — a full replace, unlike
+    // UpdateCategoryAsync's single-field change below. Sync, matching Delete() — both
+    // wrap IRepository<T>.Update()/Delete(), which are sync themselves. See
+    // EfRepository<T> for why.
+    void Update(Exercise exercise);
+
+    // NOTE (phase-14): the existence check PUT /Exercise/{id} actually uses — see
+    // ExerciseRepository.ExistsAsync() for why GetByIdAsync() isn't safe to reuse here.
+    Task<bool> ExistsAsync(Guid id);
+
     Task UpdateCategoryAsync(Guid exerciseId, string newCategory);
     Task<IReadOnlyList<Exercise>> FindByCategoryAsync(string category);
     Task<IReadOnlyList<Exercise>> FindByMovementPatternAsync(string movementPattern);

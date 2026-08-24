@@ -12,6 +12,17 @@ public class ExerciseRepository : EfRepository<Exercise>, IExerciseRepository
     {
     }
 
+    /* NOTE (phase-14): a genuine bug, caught while building PUT /Exercise/{id}, not a
+     * hypothetical. The controller's existence check first called GetByIdAsync() (via
+     * FindAsync(), which tracks whatever it returns), then discarded that instance and
+     * built a brand-new Exercise with the same id to pass to Update(). EF Core's change
+     * tracker already had a DIFFERENT tracked instance for that same key from the first
+     * call, and Update() tried to attach a second one — "The instance of entity type
+     * 'Exercise' cannot be tracked because another instance with the same key value...
+     * is already being tracked." AnyAsync() never materializes or tracks an entity at
+     * all, so the existence check and the later Update() no longer collide. */
+    public async Task<bool> ExistsAsync(Guid id) => await Context.Exercises.AnyAsync(e => e.Id == id);
+
     public async Task UpdateCategoryAsync(Guid exerciseId, string newCategory)
     {
         /* Load the tracked entity via the inherited GetByIdAsync(), call the one

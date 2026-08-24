@@ -25,7 +25,21 @@ namespace Tractus.Controllers;
  * and GetById() below opts those two back out, matching the Java branch's
  * `requestMatchers(HttpMethod.GET, "/exercises/**").permitAll()`: the exercise catalogue
  * is public read-only data, no training context exposed. This is the one controller in
- * this branch where the class-level default and an action-level override coexist. */
+ * this branch where the class-level default and an action-level override coexist.
+ *
+ * NOTE (phase-14): Create(), Update(), and DeleteById() now need the Admin realm role
+ * specifically, not just any valid token — [Authorize(Roles = "ADMIN")] on each. Role
+ * matching is case-sensitive (ClaimsPrincipal.IsInRole() does an ordinal string compare)
+ * and this realm's actual role is named "ADMIN" — confirmed via the Keycloak admin API,
+ * not the "Admin" title case phase-plan.md's own prose happens to use everywhere it
+ * describes this role. Using "Admin" here compiled fine and looked correct on review, but
+ * 403'd a real admin-role-holding token in testing — see
+ * [What this phase revealed](README.md#-what-this-phase-revealed) for the full story. A
+ * caller with a valid, non-admin token gets 403 from these three, not 401 — 401 means "no
+ * valid token at all," 403 means "valid token, wrong permissions," and this is genuinely
+ * the second case. Reclassify() deliberately stays plain [Authorize] (any authenticated
+ * caller) — phase-plan.md names only Create/Update/DeleteById for the role restriction,
+ * not every write action on this controller. */
 [ApiController]
 [Route("[controller]")]
 [Authorize]
@@ -76,9 +90,10 @@ public class ExerciseController : ControllerBase
         return exercise is null ? NotFound() : Ok(exercise.ToResponse());
     }
 
-    /// <summary>Adds a new exercise to the catalogue.</summary>
+    /// <summary>Adds a new exercise to the catalogue. Requires the Admin role.</summary>
     /// <param name="request">The exercise to create. Every field is required.</param>
     /// <returns>201 Created, with the new exercise in the body and its location in the Location header.</returns>
+    [Authorize(Roles = "ADMIN")]
     [HttpPost]
     public async Task<ActionResult<ExerciseResponse>> Create([FromBody] ExerciseRequest request)
     {
@@ -92,9 +107,32 @@ public class ExerciseController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = exercise.Id }, exercise.ToResponse());
     }
 
-    /// <summary>Deletes an exercise by id.</summary>
+    /// <summary>Replaces every field of an existing exercise. Requires the Admin role.</summary>
+    /// <param name="id">The exercise's id.</param>
+    /// <param name="request">The exercise's new data. Every field is required, including ones left unchanged.</param>
+    /// <returns>200 with the updated exercise, or 404 if no exercise has that id.</returns>
+    // NOTE (phase-14): PUT, not PATCH — every field is replaced, not just one. Contrast
+    // with Reclassify() below, which changes only Category and stays plain [Authorize].
+    [Authorize(Roles = "ADMIN")]
+    [HttpPut("{id}")]
+    public async Task<ActionResult<ExerciseResponse>> Update([FromRoute] Guid id, [FromBody] ExerciseRequest request)
+    {
+        // NOTE (phase-14): ExistsAsync(), not GetByIdAsync() — see
+        // ExerciseRepository.ExistsAsync()'s comment for the real bug that caused.
+        if (!await exerciseService.ExistsAsync(id))
+        {
+            return NotFound();
+        }
+
+        var exercise = request.ToEntity(id);
+        exerciseService.Update(exercise);
+        return Ok(exercise.ToResponse());
+    }
+
+    /// <summary>Deletes an exercise by id. Requires the Admin role.</summary>
     /// <param name="id">The exercise's id.</param>
     /// <returns>204 No Content on success, 404 if no exercise has that id.</returns>
+    [Authorize(Roles = "ADMIN")]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteById([FromRoute] Guid id)
     {

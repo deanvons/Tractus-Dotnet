@@ -27,13 +27,17 @@ public class AccessController : ControllerBase
      * Nothing here extracts anything specific yet; that's phase-13's job. This previews
      * the exact object phase-13's claim-extraction code reads from.
      *
-     * NOTE: ToDictionary() throws if the same claim type appears twice — checked against
-     * a real Keycloak-issued token, and this realm's claim set has no duplicates (each
-     * type, including "realm_access" and "resource_access", appears exactly once). Worth
-     * knowing as a real limitation of this diagnostic endpoint, not something this repo
-     * happened to dodge by luck. */
-    /// <summary>Returns every claim on the current request's token, as a flat dictionary.</summary>
+     * NOTE (phase-14): this used to be a flat ToDictionary(claim => claim.Type, claim =>
+     * claim.Value) — correct back in phase-12, when this realm's claim set genuinely had
+     * no duplicate types. Program.cs's OnTokenValidated handler (added this phase) adds
+     * one ClaimTypes.Role claim per Keycloak realm role, and a caller with more than one
+     * role now has several claims sharing that same type — ToDictionary() threw "An item
+     * with the same key has already been added" the first time this ran against a real
+     * multi-role token. Grouped by type instead, with every value for a type collected
+     * into an array, so a caller with N roles gets an N-element array back instead of a
+     * crash. */
+    /// <summary>Returns every claim on the current request's token, grouped by claim type.</summary>
     [HttpGet("token-claims")]
     public IActionResult TokenClaims() =>
-        Ok(User.Claims.ToDictionary(claim => claim.Type, claim => claim.Value));
+        Ok(User.Claims.GroupBy(claim => claim.Type).ToDictionary(g => g.Key, g => g.Select(c => c.Value).ToArray()));
 }

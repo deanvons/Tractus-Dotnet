@@ -21,4 +21,10 @@ public static class ExerciseMappingExtensions
     public static Exercise ToEntity(this ExerciseRequest request) =>
         new(Guid.NewGuid(), request.Name, request.Category, request.MovementPattern,
             request.PrimaryMuscle, request.MovementPredictability);
+
+    // NOTE (phase-14): backs PUT /Exercise/{id} — preserves the existing id instead of
+    // generating a new one, so IExerciseRepository.Update() replaces the right row.
+    public static Exercise ToEntity(this ExerciseRequest request, Guid id) =>
+        new(id, request.Name, request.Category, request.MovementPattern,
+            request.PrimaryMuscle, request.MovementPredictability);
 }

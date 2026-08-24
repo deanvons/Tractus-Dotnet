@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -109,6 +111,46 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
          * "sub", "preferred_username", "email" — matching this repo's own code (and the
          * Java branch's identical-looking jwt.getClaimAsString("email") calls) exactly. */
         options.MapInboundClaims = false;
+
+        /* NOTE (phase-14): Keycloak puts realm roles inside a nested claim —
+         * realm_access: { "roles": [...] } — not a flat "role"/"roles" claim ASP.NET
+         * Core's JwtBearer handler already knows how to read. Every claim from the token
+         * lands on HttpContext.User exactly as issued, but none of them are typed as a
+         * role [Authorize(Roles = "Admin")] can evaluate — that attribute checks
+         * ClaimTypes.Role claims specifically, and nothing populates those on its own.
+         *
+         * OnTokenValidated runs once, right after the token's signature is verified,
+         * before the request reaches authorization — the direct analog of the Java
+         * branch's JwtAuthenticationConverter bean. It reads the raw "realm_access"
+         * claim (a JSON object, present as a raw JSON string on the validated
+         * principal), pulls out the "roles" array, and adds one ClaimTypes.Role claim
+         * per role onto the same ClaimsIdentity. Unlike Spring's hasRole(), which
+         * implicitly expects a "ROLE_" prefix on the stored authority,
+         * [Authorize(Roles = "Admin")] matches the raw role name directly — one fewer
+         * naming convention to get wrong. */
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = context =>
+            {
+                var identity = context.Principal?.Identity as ClaimsIdentity;
+                var realmAccessJson = context.Principal?.FindFirst("realm_access")?.Value;
+                if (identity is null || realmAccessJson is null)
+                {
+                    return Task.CompletedTask;
+                }
+
+                using var realmAccess = JsonDocument.Parse(realmAccessJson);
+                if (realmAccess.RootElement.TryGetProperty("roles", out var roles))
+                {
+                    foreach (var role in roles.EnumerateArray())
+                    {
+                        identity.AddClaim(new Claim(ClaimTypes.Role, role.GetString()!));
+                    }
+                }
+
+                return Task.CompletedTask;
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

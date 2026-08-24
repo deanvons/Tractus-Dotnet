@@ -22,6 +22,10 @@ public class ExerciseService : IExerciseService
 
     public Task AddAsync(Exercise exercise) => exerciseRepository.AddAsync(exercise);
 
+    public void Update(Exercise exercise) => exerciseRepository.Update(exercise);
+
+    public Task<bool> ExistsAsync(Guid id) => exerciseRepository.ExistsAsync(id);
+
     public Task UpdateCategoryAsync(Guid exerciseId, string newCategory) =>
         exerciseRepository.UpdateCategoryAsync(exerciseId, newCategory);
 
