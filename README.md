@@ -1,25 +1,19 @@
 # Tractus.NET
 
-> **Phase 12b — CORS for the Frontend Dev Origin** | Tractus.NET · Web Dev Bootcamp
+> **Phase 13 — Identity Chain: `sub`, Provisioning, and Owned Sessions** | Tractus.NET · Web Dev Bootcamp
 
-`phase-12` closed the API off from unauthenticated callers. It also, incidentally, broke
-something for a specific kind of authenticated caller: a browser-based frontend running
-on its own dev server origin. This branch is a narrow, one-file fix — a named CORS policy
-and a middleware reorder — not a new architectural layer.
+`phase-12` proved a token is valid. It never asked whose token it was — every
+authenticated caller saw identical data, and `GET /Session` returned the same list to
+anyone holding any valid JWT. This branch closes both gaps `phase-12b`'s thought pieces
+raised: a caller's Keycloak identity now resolves to a real domain `User` and
+`UserProfile`, and sessions belong to someone.
 
-For any state-changing request (`POST`/`PUT`/`PATCH`/`DELETE`), and for any request a
-browser treats as needing one, a browser sends a preflight `OPTIONS` request first,
-asking the server's permission before sending the real one. If the server's middleware
-pipeline doesn't answer that preflight — or doesn't attach the right headers to *every*
-response the browser might see, including error responses — the browser blocks the real
-request client-side and reports it to JavaScript as a CORS failure, even when the actual
-problem is something else entirely. You'll find out below that "something else entirely"
-is exactly what happens here.
-
-> **A note on scope.** This fix is genuinely one policy and one line of reordering — see
-> [The abstraction we earned](#-the-abstraction-we-earned)... except this branch doesn't
-> have one. Nothing here is a new layer or a new pattern; it's a correction to something
-> `phase-12` got only half right.
+Two gaps, addressed together because they're the same underlying problem. **Gap 1:**
+`Session` has no owner — nothing to filter `GET /Session` on. **Gap 2:** a valid JWT
+proves *a* Keycloak identity is authenticated; nothing in this codebase yet connects that
+identity to a row in this database. First login has no corresponding `User` at all. You'll
+build the chain that closes both: `sub` (the token's stable identity claim) → `User` →
+`UserProfile` → `Session[]`.
 
 ---
 
@@ -29,6 +23,7 @@ is exactly what happens here.
 - [Solutions to previous challenges and thought pieces](#-solutions-to-previous-challenges-and-thought-pieces)
 - [Why we made this decision](#-why-we-made-this-decision)
 - [What we're doing in this branch](#-what-were-doing-in-this-branch)
+- [The abstraction we earned](#-the-abstraction-we-earned)
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
@@ -56,8 +51,8 @@ is exactly what happens here.
 | `phase-10_domain_remaining-entities` | `TrainingWeek`, `User`, `UserProfile` promoted to EF Core entities | Persistence completeness |
 | `phase-11_api_remaining-model-endpoints` | Full vertical slice for `User`, `UserProfile`, `TrainingWeek` | API completeness |
 | `phase-12_security_jwt-bearer` | JWT Bearer authentication against Keycloak | AuthN |
-| `📌 phase-12_security_jwt-bearer-cors-fix` | **current phase** — CORS configuration for the frontend dev origin | None — a narrow fix |
-| `phase-13_security_user-chain` | `sub` → `User` → `UserProfile` identity chain, JIT provisioning | Identity |
+| `phase-12_security_jwt-bearer-cors-fix` | CORS configuration for the frontend dev origin | None — a narrow fix |
+| `📌 phase-13_security_user-chain` | **current phase** — `sub` → `User` → `UserProfile` identity chain, JIT provisioning | Identity |
 | `phase-14_security_rbac` | Role-based access control, Keycloak realm roles → `[Authorize(Roles=...)]` | AuthZ |
 
 ---
@@ -66,111 +61,182 @@ is exactly what happens here.
 
 ### How challenges work
 
-Additive challenges from `phase-12` are solved in the first commit of this branch — look
-for the `SOLUTION:` commit at the top of this branch's git history.
+Additive challenges from `phase-12b` are solved in the first `SOLUTION:` commit on this
+branch's git history — though this branch is also honest that it landed second, not
+first, this time. See `review-flags.md`'s phase-13 process note for exactly what
+happened and why.
 
 ```bash
 git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — reversing `UseAuthentication()`/`UseAuthorization()`
+### Challenge 1 — why `[EnableCors]` on `SessionController` wouldn't have fixed the real bug
 
-`UseAuthentication()` is what reads the `Authorization` header, validates the token, and
-populates `HttpContext.User` with a `ClaimsPrincipal`. `UseAuthorization()` is what reads
-that `ClaimsPrincipal` and decides, per endpoint, whether it's allowed through. If the
-order were reversed, `UseAuthorization()` would run against whatever `HttpContext.User`
-already was — an empty, unauthenticated principal, since nothing had populated it yet —
-so every `[Authorize]`-protected action would reject every request, valid token or not,
-because the token would never have been read in the first place.
+`[EnableCors]` only takes effect once an MVC action actually executes — it's part of the
+action-execution pipeline, evaluated after routing has already selected a controller and
+action. The real bug happened earlier: `AuthorizationMiddleware` rejects an
+unauthenticated request with a `401` *before* the request ever reaches a controller, let
+alone one of its attributes. An attribute can only shape a response the action it
+decorates actually produces; it has no reach into a response written by an earlier
+pipeline stage that short-circuited before the action ever ran.
 
-### Challenge 2 — attribute-per-controller vs. a centralized policy
+### Challenge 2 — supporting a second frontend origin, and the `AllowAnyOrigin()` tradeoff
 
-One real cost: knowing what's public in this API means scanning five different controller
-files for `[AllowAnonymous]`, instead of reading one `SecurityFilterChain`-style method.
-One real benefit: the policy for `ExerciseController`'s two public actions lives directly
-next to those two actions, not in a separate file a reader has to cross-reference — when
-you're already looking at `GetAll()`, you don't have to go anywhere else to learn it's
-public.
+Add the second origin explicitly: `policy.WithOrigins("http://localhost:5173",
+"https://staging.example.com")` — a named policy can list as many explicit origins as
+needed. `AllowAnyOrigin()` would work too, but it means *any* website could make a
+browser send this API a cross-origin request carrying whatever credentials that browser
+already holds for it — the explicit allow-list exists specifically to prevent an
+unrelated, potentially malicious site from riding a logged-in user's own browser session.
 
-### Thought piece — is the Keycloak startup dependency the same failure mode as the runtime one
+### Challenge 4 — does misconfiguring CORS protect the API from a non-browser caller
 
-Not quite the same, though related. The JWKS fetch happens lazily, the first time a
-protected request actually needs it — not necessarily at app startup. If Keycloak is
-unreachable when that first request arrives, the caller gets a failure tied to *that*
-request. If Keycloak goes down later, after keys are already cached, already-cached keys
-keep working for signature verification until they'd need to rotate or re-fetch — so the
-two scenarios can look identical to a caller in the worst case (a request fails because
-Keycloak can't be reached) but differ in exactly when that first shows up, and how long
-the app can keep running unaffected before it does.
+No. CORS is enforced entirely by the browser reading the response headers a server sends
+back — `curl`, a mobile app, or another server calling this API directly never performs
+that check at all, because nothing about the HTTP request or response *makes* them check
+it. Removing this branch's CORS policy entirely wouldn't open any door that wasn't
+already open to a non-browser caller; it would only affect which *browser-based*
+JavaScript is allowed to read the response.
+
+### Thought piece — what was missing from `GET /sessions`
+
+Exactly what this branch builds: an ownership chain from the token to the data. Without
+it, "every authenticated caller" and "the caller who created this session" were
+indistinguishable — any valid JWT was as good as any other for reading the full session
+list. `SessionService.FindAllForUserAsync()` is the fix: the query is now scoped to the
+caller's own `UserProfile`, resolved from their token, not accepted as a parameter.
+
+### Thought piece — is "has a valid token" the same as "is allowed to see this data"
+
+No — and this branch's own `GetById()` action is the concrete, still-open proof. `GET
+/Session/{id}` accepts any valid token from any user and returns any session by id, with
+no ownership check at all. That's authentication (a valid token) without authorization
+(permission for *this* data) — an IDOR, left deliberately unfixed here. `phase-14` is
+where that gap actually closes.
+
+### Thought piece — using `sub`/`preferred_username` to filter a query
+
+Exactly what this branch does. `ClaimsPrincipalExtensions.GetSub()` reads `sub` off the
+token; `IUserRepository.FindBySubAsync()` resolves it to a domain `User`;
+`IUserProfileRepository.GetByUserIdAsync()` resolves that `User` to their `UserProfile`;
+`ISessionRepository.FindByUserProfileIdAsync()` filters the actual database query by that
+profile's id. Four small, composed steps — none of them magic, each one a repository
+method that already existed or a two-line addition to one that did.
 
 ---
 
 ## 💡 Why we made this decision
 
-**Middleware order is the whole fix — genuinely nothing else changes.** `UseCors()` now
-runs before `UseAuthentication()`/`UseAuthorization()` in `Program.cs`, replacing nothing,
-adding nothing else. Compare this to Spring's version of the identical fix: Spring wires
-CORS into the `SecurityFilterChain` builder itself via a `.cors()` call, because Spring's
-security policy is one object built in one place. ASP.NET Core has no equivalent single
-object — CORS, authentication, and authorization are three separate middleware
-registrations, so the "fix" is just their relative order in `Program.cs`. Different
-mechanism, identical root cause: something has to run early enough to add CORS headers
-before anything else in the pipeline can short-circuit the response without them.
+**`sub`, not `Username` or `Email`, is the identity anchor — because it's the only one of
+the three that can't change out from under you.** A user can update their email or
+`preferred_username` in Keycloak's own admin console at any time; `sub` never changes for
+as long as that Keycloak account exists. Resolving identity by anything else means a
+routine profile edit in Keycloak could silently orphan a user from their own training
+history in this database. `User.Sub` gets a real, unique database index for exactly this
+reason — it's the one column in this identity chain that's allowed to be the single
+source of truth.
 
-**The lesson here isn't "add CORS," it's "middleware order is part of your app's
-behavior, not just plumbing you register and forget."** See
-[What this phase revealed](#-what-this-phase-revealed) for what actually broke when the
-order was wrong, tested directly rather than assumed from how the equivalent Spring bug
-behaves — the two frameworks fail in genuinely different ways here, not just different
-syntax for the same failure.
+**`Sub` belongs on `User`, not `UserProfile` — the split `phase-10` made for an
+unrelated reason turns out to be exactly the right shape for this one too.** `User` was
+always the identity anchor; `UserProfile` was always app-specific training context. A
+second identity provider, or a second profile type, would only ever need to duplicate the
+`Sub` mapping if it lived on `UserProfile` instead — keeping it on `User` means the
+identity chain has exactly one anchor point, not one per profile type that might ever
+exist.
+
+**The owner is resolved from the token, server-side, on every write — never accepted as
+a client-supplied field.** `SessionRequest` has no `userProfileId` field, and
+`SessionService.CreateForUserAsync()` doesn't take one either — it takes a `sub`,
+extracted from `HttpContext.User` in the controller, and resolves the owning profile
+itself. There is no field anywhere in this chain a client could tamper with to create a
+session under someone else's profile; the possibility doesn't exist in the API's shape,
+not just in its validation.
 
 ```mermaid
 flowchart LR
-    Req(["Browser request\n(Origin: localhost:5173)"]) --> Cors["UseCors(\"frontend\")"]
-    Cors -->|"attaches Access-Control-Allow-Origin\nto every response from here on"| Auth["UseAuthentication()"]
-    Auth --> AuthZ["UseAuthorization()"]
-    AuthZ -->|"200 / 401, always carrying\nthe CORS header now"| Client(["Browser"])
+    JWT["JWT (sub claim)"] -->|"ClaimsPrincipalExtensions.GetSub()"| Sub["string sub"]
+    Sub -->|"IUserRepository.FindBySubAsync()"| User["User"]
+    User -->|"IUserProfileRepository.GetByUserIdAsync()"| Profile["UserProfile"]
+    Profile -->|"ISessionRepository.FindByUserProfileIdAsync()"| Sessions["Session[]\n(owner-scoped)"]
 ```
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- **`Tractus/Program.cs`** — `builder.Services.AddCors(...)` registers a named policy,
-  `"frontend"`, scoped to `http://localhost:5173` — the same origin Keycloak's
-  `tractus-app` client already lists as a valid redirect URI.
-  `app.UseCors("frontend")` is placed immediately after `app.UseHttpsRedirection()` and
-  before `app.UseAuthentication()`/`app.UseAuthorization()`.
-- No other file changes. No new controller, no new DTO, no new service — this branch is
-  exactly as narrow as its own preamble says.
+- **`Tractus/Domain/User.cs`** — gains `Sub` (nullable `string`), set once at
+  provisioning and never changed. `TractusDbContext` adds a real unique index on it —
+  the first identity-related column in this repo to get one.
+- **`Migrations/AddUserSub`** — the migration for the column and its index, applied
+  against the real Postgres database, same as every migration since `phase-09`.
+  `Tractus/Domain/SessionEntry.cs` is untouched — the Java branch's equivalent commit
+  also relaxes some of its `NOT NULL` columns, an unrelated fix this port didn't inherit;
+  see `review-flags.md`.
+- **`Tractus/Security/ClaimsPrincipalExtensions.cs`** — new. `GetSub()` is the one place
+  in this codebase that reads the literal `"sub"` claim name.
+- **`IUserRepository.FindBySubAsync()`** — resolves a `sub` to a domain `User`.
+- **`IUserService.FindOrProvisionAsync(ClaimsPrincipal)`** — idempotent JIT
+  provisioning: first call for a given `sub` creates a `User` + linked `UserProfile`
+  from the token's claims; every later call just resolves and returns them.
+- **`GET /User/me`** — new endpoint, no route parameter at all. Identity comes entirely
+  from the token, calls `FindOrProvisionAsync()`, returns `UserWithProfileResponse`.
+- **`ISessionRepository.AddForUserProfileAsync()` / `FindByUserProfileIdAsync()`** —
+  set and query the shadow `UserProfileId` FK on `Session` directly, the same
+  ChangeTracker technique `TrainingWeekRepository.AssignSessionAsync()` established in
+  `phase-11`.
+- **`SessionController.GetAll()`/`Create()`** — now resolve the caller's `sub` and route
+  through `SessionService.FindAllForUserAsync()`/`CreateForUserAsync()` instead of the
+  unscoped methods. `GetById()` is untouched — deliberately; see
+  [What to notice in the code](#-what-to-notice-in-the-code).
+
+---
+
+## 🏆 The abstraction we earned
+
+> Every controller in this repo *except* `SessionController` and `UserController` is
+> completely untouched by this branch — `ExerciseController`, `UserProfileController`,
+> `TrainingWeekController`, every repository and service for those entities, every DTO,
+> every mapping extension. The identity chain only had to reach the two places that
+> actually needed it. `HttpContext.User` is read in exactly two controller methods; every
+> other layer works with plain domain objects and a plain `string sub`, with no idea a
+> `ClaimsPrincipal` exists anywhere in the request. That's the concrete payoff of keeping
+> the service layer decoupled from ASP.NET Core's security types — traced all the way
+> back to `SessionService`'s constructor, which still doesn't know what a JWT is.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Explain** CORS as a browser-enforced policy, not a server-side security boundary —
-  the server only declares what it permits; the browser is what actually blocks a
-  disallowed response from reaching JavaScript. A non-browser caller (`curl`, a mobile
-  app, another server) is never stopped by CORS at all — see Challenge 4 below.
+- **Explain** the difference between authentication (is the token valid?) and identity
+  (whose token is it?) — `phase-12` answered the first question; this branch answers the
+  second.
+- **Discuss** why `Sub` belongs on `User` and not `UserProfile` — see
+  [Why we made this decision](#-why-we-made-this-decision).
+- **Justify** why the session owner is resolved server-side from the token and never
+  accepted as a field in the request body.
 
 ### Apply
-- **Configure** a named CORS policy scoped to exactly one origin, rather than reaching
-  for `AllowAnyOrigin()` out of convenience.
-- **Place** `UseCors()` correctly relative to `UseAuthentication()`/`UseAuthorization()`
-  in the middleware pipeline, and explain concretely what breaks if the order is wrong —
-  see [What this phase revealed](#-what-this-phase-revealed) for what "concretely" means
-  here.
+- **Extract** the `sub` claim from an authenticated `ClaimsPrincipal` via a small,
+  centralized extension method, rather than reading `HttpContext.User` directly wherever
+  identity is needed.
+- **Implement** an idempotent provisioning endpoint — create on first access, resolve on
+  every subsequent access, same response shape either way.
+- **Trace and reproduce** the full ownership chain from JWT to session:
+  `sub` → `User` → `UserProfile` → `Session[]`.
 
 ### Analyze
-- **Identify** why an `[EnableCors]` attribute on `SessionController` alone would not have
-  fixed the bug this branch fixes — the failure happens in
-  `AuthorizationMiddleware`, a pipeline stage that runs *before* any MVC action (and
-  therefore before any action-level attribute) ever executes.
-- **Compare** the actual, curl-verified failure mode in this branch against the
-  preflight-rejection story `phase-plan.md`'s own problem statement borrows from the Java
-  branch — they are not the same bug, even though the fix is identical either way.
+- **Examine** what changed in `SessionService` versus what didn't — the constructor
+  gained two dependencies and two methods gained a `sub` parameter; every existing
+  method, and the controller's overall shape, stayed exactly as it was.
+- **Identify** where `GetById()` still has no ownership check, and why that's left as-is
+  in this branch rather than fixed alongside everything else.
+
+### Evaluate
+- **Assess** why returning `User` with `UserProfile` nested inside from `GET /User/me`
+  (rather than returning just the `UserProfile`) is the right shape, given that the
+  provisioning logic itself lives at the `User` level.
 
 ---
 
@@ -178,82 +244,103 @@ flowchart LR
 
 | Concept | Plain English |
 |---|---|
-| **CORS** | A browser-enforced policy — the server declares which origins may read its responses via headers; the browser is what actually withholds a disallowed response from JavaScript, not the server. |
-| **Preflight request** | An `OPTIONS` request a browser sends ahead of certain real requests, asking permission before sending them. |
-| **Named CORS policy** | A reusable, named set of CORS rules (allowed origins/headers/methods) registered once and applied to specific middleware or endpoints by name. |
-| **Middleware pipeline order** | The sequence `app.Use...()` calls run in, in `Program.cs` — each request passes through them in that exact order, and a short-circuit partway through (like an auth rejection) never reaches whatever comes after it. |
+| **`sub` claim** | Keycloak's stable, opaque, unique identifier for a user — unlike a username or email, it never changes for the life of that Keycloak account. |
+| **JIT (just-in-time) provisioning** | Creating a domain record for an identity the first time it's seen, instead of requiring a separate registration step before that identity can be used. |
+| **Idempotent endpoint** | An endpoint safe to call repeatedly with the same result — `GET /User/me` provisions on the first call and simply resolves on every call after, with no duplicate rows and no visible difference in its response shape. |
+| **IDOR (Insecure Direct Object Reference)** | A request that's authenticated but not authorized — a valid caller reaching data that isn't theirs, simply because they supplied a valid id. `GetById()` in this branch is a live, deliberate example. |
+| **Owner-scoped query** | A query filtered to the caller's own data, using an identity resolved from their own token — never from a parameter a client could alter. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Program.cs`](Tractus/Program.cs)**
-Two additions, both small: the `AddCors(...)` call registering the `"frontend"` policy,
-and `app.UseCors("frontend")` placed right before `app.UseAuthentication()`. The comment
-directly above the `UseCors()` call documents the exact failure mode this order prevents
-— written from a real curl comparison of both orderings, not from the phase-plan's own
-problem statement, which describes a different failure than the one that actually
-reproduces here. See [What this phase revealed](#-what-this-phase-revealed).
+**[`Tractus/Security/ClaimsPrincipalExtensions.cs`](Tractus/Security/ClaimsPrincipalExtensions.cs)**
+The one file in this codebase that reads a claim name as a literal string. Everything
+past `GetSub()`'s return value is a plain `string`, then a resolved domain object — no
+other file imports `System.Security.Claims` except the two controllers that call this
+method and `UserService.FindOrProvisionAsync()`, which reads `preferred_username`/`email`
+directly since it's their only call site.
+
+**[`Tractus/Services/UserService.cs`](Tractus/Services/UserService.cs)**
+`FindOrProvisionAsync()` is the JIT-provisioning logic. Compare its two branches — the
+"already exists" path does one read and no writes; the "first login" path does two
+writes (`User`, then `UserProfile`) inside the same method, with nothing external
+coordinating them.
+
+**[`Tractus/Services/SessionService.cs`](Tractus/Services/SessionService.cs)**
+`ResolveProfileAsync()` is a private helper both new public methods share — `sub` → `User`
+→ `UserProfile`, throwing `ArgumentException` (not `InvalidOperationException`) when the
+caller hasn't provisioned yet, because that's genuinely something the caller can fix
+(call `GET /User/me`), not a "this id doesn't exist" lookup miss.
+
+**[`Tractus/Persistence/SessionRepository.cs`](Tractus/Persistence/SessionRepository.cs)**
+`AddForUserProfileAsync()` sets the shadow `"UserProfileId"` property directly through
+the change tracker, before the session is ever saved — compare this to
+`TrainingWeekRepository.AssignSessionAsync()` from `phase-11`, which does the same thing
+to an *already-persisted* session. This is the same technique applied one step earlier in
+an entity's lifecycle.
+
+**[`Tractus/Controllers/SessionController.cs`](Tractus/Controllers/SessionController.cs)**
+`GetAll()` and `Create()` both now start with `User.GetSub()`. `GetById()` is completely
+unchanged from `phase-12` — read its comment for exactly why that's deliberate, not an
+oversight.
 
 ---
 
 ## 🔗 What this phase revealed
 
-> **LEARNING MOMENT:** This branch's own problem statement is ported from the Java repo:
-> *"if CORS isn't registered before authorization, a browser's preflight request gets
-> rejected by auth before CORS headers are attached, and even a request carrying a valid
-> JWT gets blocked."* Testing that literally — moving `UseCors()` after
-> `UseAuthentication()`/`UseAuthorization()`, rebuilding, and sending a real preflight
-> `OPTIONS` request at a protected route with no token — **it succeeded anyway.** `204`,
-> correct `Access-Control-Allow-*` headers, origin restriction respected, broken order
-> and all.
+> **LEARNING MOMENT:** One real bug surfaced immediately on first use, not from reading
+> documentation ahead of time.
 >
-> The reason: no controller action in this API maps the `OPTIONS` verb explicitly, so
-> ASP.NET Core's routing never resolves a real endpoint for a preflight request.
-> `AuthorizationMiddleware` explicitly skips itself whenever no endpoint has been matched
-> — so the preflight sails through it untouched regardless of pipeline position, and
-> `CorsMiddleware`'s own built-in preflight handling takes over correctly from there.
+> **ASP.NET Core silently renames several standard JWT claims by default.**
+> `ClaimsPrincipalExtensions.GetSub()` threw `"Token has no sub claim"` against a real,
+> valid Keycloak token — one whose raw payload, decoded directly in `phase-12`'s own
+> verification work, plainly contained `"sub"`. The cause: the JWT Bearer handler's
+> default inbound claim mapping
+> (`JwtSecurityTokenHandler.DefaultInboundClaimTypeMap`) rewrites several claim types to
+> legacy XML/SOAP-style URIs before they ever reach `ClaimsPrincipal` — `"sub"` becomes
+> `"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier"`, `"email"`
+> becomes `".../emailaddress"`, and so on. `principal.FindFirst("sub")` was looking for a
+> claim type that, by the time it reached this code, simply wasn't spelled that way
+> anymore. This exact remapping was already visible — un-diagnosed — in `phase-12b`'s own
+> `/token-claims` diagnostic output; at the time it looked like unremarkable noise. It
+> turned out to be the seed of this phase's actual bug.
 >
-> **The real bug is narrower, and shows up on ordinary requests, not preflights.** An
-> actual (non-preflight) `GET /Session` with no token, sent with `Origin:
-> http://localhost:5173`, gets a `401` from `AuthorizationMiddleware` — which
-> short-circuits the pipeline right there. With `UseCors()` positioned after
-> authorization, that `401` never reaches it, so the response carries no
-> `Access-Control-Allow-Origin` header at all. A browser sees a response missing that
-> header and reports it to JavaScript as an opaque CORS failure — hiding an entirely
-> ordinary, entirely readable `401` from whoever's actually debugging the frontend.
-> Re-running the identical request against the corrected order: same `401`, now correctly
-> carrying the header, and readable as what it actually is.
->
-> The fix `phase-plan.md` specifies is exactly right either way — `UseCors()` has to run
-> early. What's worth knowing is that the *reason* it has to, in ASP.NET Core with this
-> repo's routing, is different from the Spring-mirrored story the branch inherited.
+> **Fix:** `options.MapInboundClaims = false;`, added to `Program.cs`'s `AddJwtBearer`
+> block. Every claim now keeps its literal Keycloak name — `"sub"`,
+> `"preferred_username"`, `"email"` — matching both this repo's own code and the Java
+> branch's identically-shaped `jwt.getClaimAsString("email")` calls. Verified with a real
+> token before and after: `GET /User/me` returned `404` ("Token has no sub claim")
+> before the fix, `200` with correct first-login provisioning after it.
 
 ---
 
 ## ▶️ Running this branch
 
-Requires the same running Postgres and Keycloak instances as `phase-12`. No new
-migrations.
+Requires the same running Postgres and Keycloak instances as `phase-12`/`phase-12b`.
+This branch adds one new migration:
 
 ```
 dotnet build
+dotnet ef database update --project Tractus
 dotnet run --project Tractus
 ```
 
+Get a token from Keycloak the same way as `phase-12` (see that branch's README), then:
+
 ```bash
-# Preflight — succeeds either way, for the reason explained above
-curl -i -X OPTIONS http://localhost:5000/Session \
-  -H "Origin: http://localhost:5173" \
-  -H "Access-Control-Request-Method: POST"
+# First call — provisions a new User + UserProfile from the token's claims
+curl http://localhost:5000/User/me -H "Authorization: Bearer <access_token>"
 
-# The bug this branch actually fixes — an unauthenticated request from the frontend
-# origin now gets a readable 401 WITH the CORS header, instead of one silently missing it
-curl -i http://localhost:5000/Session -H "Origin: http://localhost:5173"
-# Access-Control-Allow-Origin: http://localhost:5173 should be present in the response
+# Second call — resolves the same User + UserProfile, no new row created
+curl http://localhost:5000/User/me -H "Authorization: Bearer <access_token>"
 
-# A disallowed origin never gets the header, by design
-curl -i http://localhost:5000/Exercise -H "Origin: http://evil.example.com"
+# Owner-scoped — only sessions belonging to this caller
+curl -X POST http://localhost:5000/Session -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <access_token>" -d '{"date":"2026-01-05"}'
+curl http://localhost:5000/Session -H "Authorization: Bearer <access_token>"
+
+# A different caller's token sees an empty list here, not the session above
 ```
 
 ```
@@ -268,42 +355,49 @@ construction and mutation rules only, nothing over HTTP.
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-Given what you now know about the *actual* bug — a `401` losing its CORS header, not a
-preflight getting rejected — explain concretely why adding `[EnableCors("frontend")]`
-directly on `SessionController` would not have fixed it, even applied to every action.
+`SessionService.ResolveProfileAsync()` throws `ArgumentException` when a caller hasn't
+provisioned yet, mapped to `400` by `GlobalExceptionHandler`. Is `400` the right status
+code for "you haven't called `GET /User/me` yet," or would `403`/`404` be more
+defensible? Argue for your answer.
 
 **Challenge 2 — Analytical**
-This branch's policy permits exactly one origin. What would you need to change to
-support a second frontend (say, a staging deployment on a different origin), and what's
-the concrete security tradeoff of reaching for `AllowAnyOrigin()` instead of listing
-origins explicitly?
+`GetById()` still has no ownership check — any authenticated caller can read any session
+by id. Given everything this branch already built (`GetSub()`, the profile-resolution
+chain), what's the smallest change that would close this gap? You don't need to implement
+it — `phase-14` does — but describe exactly what it would touch.
 
 **Challenge 3 — Additive**
-The `"frontend"` policy currently calls `AllowAnyHeader()` and `AllowAnyMethod()`.
-Restrict it to exactly what this API uses — `Content-Type` and `Authorization` as
-headers, `GET`/`POST`/`PATCH`/`DELETE` as methods — and verify with curl that a preflight
-requesting a disallowed method (`PUT`, which this API never uses) no longer gets
-`Access-Control-Allow-Methods` back for it.
+`UserController.Create()` (`POST /User`) still lets anyone register a `User` with no
+`Sub` at all — a legitimate path for a user who hasn't logged in via Keycloak yet. Add a
+guard in `UserService.FindOrProvisionAsync()`'s "first login" path: if `FindByUsernameAsync()`
+or `FindByEmailAsync()` already finds a match for the token's `preferred_username`/`email`
+(a `User` created manually, with `Sub` still `null`), decide and implement what should
+happen — should the existing row have its `Sub` filled in, or should this be treated as a
+conflict? Justify whichever you choose.
 
-**Challenge 4 — Evaluate**
-CORS is enforced by the browser, not the server. What does that mean for a non-browser
-caller — a mobile app, or a plain `curl` script — hitting this same API directly? Does
-misconfiguring or entirely removing this branch's CORS policy protect the API against
-that kind of caller at all?
+**Challenge 4 — Additive (stretch)**
+`FindOrProvisionAsync()`'s "first login" path does two writes — `User`, then
+`UserProfile` — as two separate `AddAsync()` calls, each with its own
+`SaveChangesAsync()` underneath. Nothing here has taught you how to wrap both in a single
+database transaction yet — that's genuinely new territory for this repo, not something
+you've seen a pattern for in an earlier phase. Research EF Core's
+`DbContext.Database.BeginTransactionAsync()` and use it to make both writes atomic, so a
+failure between them can't leave a `User` row with no matching `UserProfile`.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. `GET /Session` returns every session to every authenticated caller, regardless of who
-   they are. What's missing?
-2. This repo currently treats "has a valid token" as equivalent to "is allowed to see
-   this data." Are those actually the same thing?
-3. `phase-12`'s `GET /token-claims` endpoint already shows a token carries a
-   `preferred_username` and a `sub` claim. What would it take to use one of those to
-   actually filter a database query, instead of just displaying it back?
+1. The frontend hides admin-only buttons and pages from regular users. Does hiding a
+   button remove the permission to call the underlying endpoint directly?
+2. `GetById()`'s IDOR has been visible and documented since this branch's own commit
+   comments. What's the smallest, most direct fix — and does it look anything like what
+   you sketched for Challenge 2 above?
+3. Keycloak already knows about realm roles (you may have seen `realm_access` in
+   `phase-12b`'s `/token-claims` output). What would it take for this API to actually
+   care which role a caller has, not just whether they're authenticated at all?
 
 ---
 
-*Previous branch: `phase-12_security_jwt-bearer`*
-*Next branch: `phase-13_security_user-chain`*
+*Previous branch: `phase-12_security_jwt-bearer-cors-fix`*
+*Next branch: `phase-14_security_rbac`*
