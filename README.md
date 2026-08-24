@@ -26,6 +26,7 @@ actually exists yet.
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
+- [What this phase revealed](#-what-this-phase-revealed)
 - [Running this branch](#-running-this-branch)
 - [Challenges for students](#-challenges-for-students)
 - [Thought pieces for the next branch](#-thought-pieces-for-the-next-branch)
@@ -273,6 +274,36 @@ entity pair.
 
 ---
 
+## 🔗 What this phase revealed
+
+> **LEARNING MOMENT:** One real failure surfaced while first exercising these endpoints
+> with `curl` — not a hypothetical, and not the kind of bug reading the code would have
+> caught ahead of time.
+>
+> **Mapster's flattening convention is a name-matching coincidence, not a general
+> mechanism.** `POST /User/{userId}/profile` came back with `"userId"` correct but
+> `"username": null`. Mapster flattens a destination property by splitting it into a
+> *prefix* it matches against a source navigation property, then a *remainder* it looks
+> for as a real property on that navigation's target. `UserId` splits as `User` + `Id` —
+> `User.Id` genuinely exists, so it flattens. `Username` splits as `User` + `name` — but
+> `User` has no property literally called `name`; its actual property is `Username`, one
+> whole word, not a `User`-prefix-plus-`name`-suffix pair. The decomposition fails
+> silently — no exception, no warning, just a null sitting in an otherwise-correct
+> response. `phase-08`'s `SessionEntryResponse.ExerciseName` used what looks like the
+> identical pattern and worked, purely because `Exercise.Name` happens to be a real
+> property — that success didn't generalize the way it appeared to.
+>
+> **Fix:** `UserProfileMappingExtensions.ToResponse()` calls `.Adapt<UserProfileResponse>()`
+> for everything Mapster can actually derive, then sets `Username` explicitly afterward via
+> a record `with` expression — the same "adapt, then patch what can't be derived" pattern
+> already used for `SessionEntryResponse.SiRisk` since `phase-08`. Verified with a full
+> `curl` pass (create profile, get by id, patch display name) before and after the fix; the
+> `TrainingWeek` slice's own `ToResponse()` was deliberately tested the same way afterward
+> and needed no such fix — `TotalSessions` matches `TrainingWeek.TotalSessions` by its own
+> real name, not a flattened one, so there's no decomposition step to fail.
+
+---
+
 ## ▶️ Running this branch
 
 Requires the same running Postgres instance as `phase-09`/`phase-10` — no new migrations,
@@ -284,17 +315,30 @@ dotnet run --project Tractus
 ```
 
 ```bash
-curl -X POST http://localhost:5000/User -H "Content-Type: application/json" \
+curl -X POST http://localhost:5199/User -H "Content-Type: application/json" \
   -d '{"username":"dean","email":"dean@example.com"}'
+# {"id":"<userId>","username":"dean","email":"dean@example.com"}
 
-curl -X POST http://localhost:5000/User/{userId}/profile -H "Content-Type: application/json" \
+curl -X POST http://localhost:5199/User/{userId}/profile -H "Content-Type: application/json" \
   -d '{"displayName":"Dean"}'
+# {"id":"<profileId>","displayName":"Dean","userId":"<userId>","username":"dean"}
 
-curl -X POST http://localhost:5000/TrainingWeek -H "Content-Type: application/json" \
-  -d '{"weekNumber":1,"startDate":"2026-01-05"}'
+curl -X POST http://localhost:5199/Session -H "Content-Type: application/json" \
+  -d '{"date":"2026-08-24"}'
+# {"id":"<sessionId>","date":"2026-08-24","entries":[]}
 
-curl -X POST http://localhost:5000/TrainingWeek/{weekId}/sessions/{sessionId}
+curl -X POST http://localhost:5199/TrainingWeek -H "Content-Type: application/json" \
+  -d '{"weekNumber":5,"startDate":"2026-08-24"}'
+# {"id":"<weekId>","weekNumber":5,"startDate":"2026-08-24","totalSessions":0}
+
+curl -X POST http://localhost:5199/TrainingWeek/{weekId}/sessions/{sessionId}
+# 200 OK — {"id":"<weekId>","weekNumber":5,"startDate":"2026-08-24","totalSessions":1}
 ```
+
+All four of the above were run against a live app on Postgres while writing this branch,
+not just read through — including the 404 paths (`GET /TrainingWeek/{bogus-id}`,
+`POST .../sessions/{bogus-id}`) and the `400` from `POST /TrainingWeek` with
+`"weekNumber":99` violating `[Range(1, 52)]`.
 
 ```
 dotnet test
