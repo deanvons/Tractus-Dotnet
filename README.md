@@ -25,6 +25,7 @@ new. This branch is that somewhere.
 - [Learning goals](#-learning-goals)
 - [Key concepts](#-key-concepts)
 - [What to notice in the code](#-what-to-notice-in-the-code)
+- [What this phase revealed](#-what-this-phase-revealed)
 - [Running this branch](#-running-this-branch)
 - [Challenges for students](#-challenges-for-students)
 - [Thought pieces for the next branch](#-thought-pieces-for-the-next-branch)
@@ -248,12 +249,18 @@ shouldn't duplicate the rule every place it calls this method).
 
 **[`Tractus/Services/SessionService.cs`](Tractus/Services/SessionService.cs)**
 `AddEntryToSessionAsync()` is the method this phase is about: it loads a `Session` and an
-`Exercise` from two different repositories, constructs a `SessionEntry`, wires it in via
-`Session.AddEntry()`, and persists the result — logic no single repository could contain.
-`ComputeSiRisk()` and `ComputeSessionTrunkLoad()` are pure functions by contrast — no
-repository call in either — deriving a value from data already in hand: the first from a
-single entry's `Laterality` and `Exercise.MovementPredictability`, the second by summing
-`Resistance` across a session's `"Anti-Rotation / SI"` entries.
+`Exercise` from two different repositories, constructs a `SessionEntry`, wires it into the
+session via `Session.AddEntry()`, then persists it via `ISessionRepository.AddEntryAsync()`
+— logic no single repository could contain. `ComputeSiRisk()` and
+`ComputeSessionTrunkLoad()` are pure functions by contrast — no repository call in
+either — deriving a value from data already in hand: the first from a single entry's
+`Laterality` and `Exercise.MovementPredictability`, the second by summing `Resistance`
+across a session's `"Anti-Rotation / SI"` entries.
+
+**[`Tractus/Persistence/SessionRepository.cs`](Tractus/Persistence/SessionRepository.cs)**
+`AddEntryAsync()` is new in this phase, and it exists because of a real bug — see
+[What this phase revealed](#-what-this-phase-revealed) below. It's not `Update(session)`;
+read the comment on the method itself for why.
 
 **[`Tractus/Domain/Exercise.cs`](Tractus/Domain/Exercise.cs)**
 Gained a `MovementPredictability` property — the public constructor's parameter list grew
@@ -269,6 +276,27 @@ class depends on doesn't require rewriting how it's constructed.
 
 ---
 
+## 🔗 What this phase revealed
+
+> **LEARNING MOMENT:** `AddEntryToSessionAsync()`'s first working implementation used the
+> generic `Update(session)` inherited from `EfRepository<T>` to persist a new
+> `SessionEntry` just wired into an already-tracked `Session`'s `Entries` collection. It
+> threw `DbUpdateConcurrencyException: expected to affect 1 row(s), but actually affected
+> 0` — a real failure, not a hypothetical one, caught while building this branch.
+> `Update()` walks the entire reachable graph, and for any entity it finds *not yet
+> tracked* but *with an already-populated key* — exactly what a brand-new `SessionEntry`
+> looks like, since its `Guid` is generated client-side in the constructor, before EF Core
+> ever sees it — it has no way to distinguish "freshly created, needs an `INSERT`" from
+> "already exists, needs an `UPDATE`." It guessed `UPDATE`, and there was no row to update.
+> `SessionRepository.AddEntryAsync()` fixes this by adding the entry directly to its own
+> `DbSet<SessionEntry>`, which EF Core can only interpret as `Added` — no ambiguity, no
+> guessing. The general lesson: `Update()` is safe for an entity you loaded and mutated
+> directly; it's the wrong tool the moment a *new* entity is reachable from what you're
+> updating, and client-generated keys (as opposed to database-generated ones) are exactly
+> the case where EF Core can't tell the difference on its own.
+
+---
+
 ## ▶️ Running this branch
 
 ```
@@ -279,7 +307,17 @@ dotnet run --project Tractus
 The output includes everything from `phase-06`, plus a new entry added to a session via
 `SessionService.AddEntryToSessionAsync()` after the fact, a `SiRisk` level printed for every
 entry in that session, and a trunk-load total for the session — all three computed fresh,
-never stored.
+never stored:
+
+```
+SiRisk per entry in session ...:
+  Half Kneel Press       Laterality=Left      Predictability=Controlled    SiRisk=Medium
+  Trap Bar Deadlift      Laterality=Bilateral Predictability=Controlled    SiRisk=Low
+  Suitcase Carry         Laterality=Right     Predictability=Dynamic       SiRisk=MediumHigh
+  Chest Supported Row    Laterality=Bilateral Predictability=Controlled    SiRisk=Low
+  Pallof Press           Laterality=Right     Predictability=Controlled    SiRisk=Medium
+Session trunk load (sum of Resistance across 'Anti-Rotation / SI' entries): 24
+```
 
 ```
 dotnet test
