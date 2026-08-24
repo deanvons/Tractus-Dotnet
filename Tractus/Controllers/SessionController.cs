@@ -1,0 +1,81 @@
+using Microsoft.AspNetCore.Mvc;
+using Tractus.Dtos;
+using Tractus.Mapping;
+using Tractus.Services;
+
+namespace Tractus.Controllers;
+
+/* Presentation layer for Session resources — the one controller in this branch with
+ * GET, POST, and PATCH actions together, per the phase-08 code goal. Same rule as
+ * ExerciseController: bind, call the service, map, return, nothing else. */
+[ApiController]
+[Route("[controller]")]
+public class SessionController : ControllerBase
+{
+    private readonly ISessionService sessionService;
+
+    public SessionController(ISessionService sessionService)
+    {
+        this.sessionService = sessionService;
+    }
+
+    [HttpGet]
+    public async Task<ActionResult<IEnumerable<SessionResponse>>> GetAll()
+    {
+        var sessions = await sessionService.GetAllAsync();
+        return Ok(sessions.Select(session => session.ToResponse(sessionService.ComputeSiRisk)));
+    }
+
+    [HttpGet("{id}")]
+    public async Task<ActionResult<SessionResponse>> GetById([FromRoute] Guid id)
+    {
+        var session = await sessionService.GetByIdAsync(id);
+        return session is null ? NotFound() : Ok(session.ToResponse(sessionService.ComputeSiRisk));
+    }
+
+    [HttpPost]
+    public async Task<ActionResult<SessionResponse>> Create([FromBody] SessionRequest request)
+    {
+        var session = request.ToEntity();
+        await sessionService.AddAsync(session);
+        return CreatedAtAction(nameof(GetById), new { id = session.Id }, session.ToResponse(sessionService.ComputeSiRisk));
+    }
+
+    /* POST, not PUT — adding to a collection, not replacing the session. The session
+     * itself isn't being replaced; a new entry is being appended to it.
+     * POST /Session/{id}/entries is the idiomatic REST shape for appending to a
+     * sub-resource, mirrored directly from the Java branch's identical reasoning. */
+    [HttpPost("{id}/entries")]
+    public async Task<ActionResult<SessionResponse>> AddEntry([FromRoute] Guid id, [FromBody] SessionEntryRequest request)
+    {
+        await sessionService.AddEntryToSessionAsync(id, request.ExerciseId, request.Mode, request.Laterality,
+            request.Sets, request.Reps, request.Resistance, request.ResistanceUnit, request.DistanceM, request.TimeMin);
+
+        var session = await sessionService.GetByIdAsync(id);
+        return CreatedAtAction(nameof(GetById), new { id }, session!.ToResponse(sessionService.ComputeSiRisk));
+    }
+
+    /* PATCH, not PUT — see the phase-08 README's Evaluate goal. Marking an entry done
+     * changes one field on an entry that already fully exists; PUT implies replacing
+     * the whole resource. MarkDoneRequest carries only the field actually changing. */
+    [HttpPatch("{sessionId}/entries/{entryId}/done")]
+    public async Task<ActionResult<SessionEntryResponse>> MarkDone(
+        [FromRoute] Guid sessionId, [FromRoute] Guid entryId, [FromBody] MarkDoneRequest request)
+    {
+        var entry = await sessionService.MarkEntryDoneAsync(sessionId, entryId, request.Done);
+        return Ok(entry.ToResponse(sessionService.ComputeSiRisk(entry)));
+    }
+
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteById([FromRoute] Guid id)
+    {
+        var session = await sessionService.GetByIdAsync(id);
+        if (session is null)
+        {
+            return NotFound();
+        }
+
+        sessionService.Delete(session);
+        return NoContent();
+    }
+}
