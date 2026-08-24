@@ -44,8 +44,9 @@ public class Exercise
     public string MovementPattern { get; private set; } = null!;
 
     // The primary muscle targeted — where the athlete feels the work.
+    // SOLUTION (phase-09 Challenge 3): MaxLength 100 -> 150, see Migrations/*_IncreasePrimaryMuscleLength.cs.
     [Required]
-    [MaxLength(100)]
+    [MaxLength(150)]
     public string PrimaryMuscle { get; private set; } = null!;
 
     /* NOTE: added in phase-07 — a catalogue-level attribute, unlike SessionEntry's
