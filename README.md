@@ -1,21 +1,18 @@
 # Tractus.NET
 
-> **Phase 10 — Remaining Domain Entities** | Tractus.NET · Web Dev Bootcamp
+> **Phase 11 — Remaining Model Endpoints** | Tractus.NET · Web Dev Bootcamp
 
-Finishes the domain. `TrainingWeek`, `User`, and `UserProfile` have existed as plain C#
-classes since `phase-01` — this branch is where each one finally gets a table, a
-migration, and a place in the schema.
+Finishes what `phase-10` started. `TrainingWeek`, `User`, and `UserProfile` have existed
+in the schema since the last branch — nothing could read or write them through the API.
+This branch is three repeats of `phase-08`'s pattern, one per model, and nothing more.
 
-Persistence-only, on purpose: no controllers, no services, no DTOs change in this branch.
-Every commit here touches exactly two things — the entity's own configuration, and the
-migration that creates its table (plus, for `TrainingWeek` and `UserProfile`, the foreign
-key column `Session` needs to reference it). That narrowness is deliberate — it isolates
-"finish the domain" from "expose it," which is `phase-11`'s job.
-
-> **A note on scope.** No repository, service, or controller is added for `TrainingWeek`,
-> `User`, or `UserProfile` in this branch. They exist in the schema after this branch —
-> nothing can read or write them through the API yet. That gap is `phase-11`'s entire
-> reason for existing.
+Same vertical slice, three times: a repository, a service, request/response DTOs, and a
+controller, per model. No new migrations — the schema is exactly what `phase-10` already
+built. If you've internalized `phase-08`'s pattern, this branch should feel entirely
+familiar; the only genuinely new things are a nested resource route expressing ownership
+at the URL level, and a service-level check that exists ahead of a database constraint —
+except, as this phase's `review-flags.md` entry makes clear, not quite ahead of one that
+actually exists yet.
 
 ---
 
@@ -49,8 +46,8 @@ key column `Session` needs to reference it). That narrowness is deliberate — i
 | `phase-07_architecture_service-layer-console` | Service layer, three-tier architecture | Service layer |
 | `phase-08_api_controllers-dtos` | MVC controllers, DTOs, Mapster, validation | REST API |
 | `phase-09_api_swagger-postgres` | Swashbuckle/Swagger UI, Postgres via Npgsql, EF Core Migrations | API docs + migrations |
-| `📌 phase-10_domain_remaining-entities` | **current phase** — `TrainingWeek`, `User`, `UserProfile` promoted to EF Core entities | Persistence completeness |
-| `phase-11_api_remaining-model-endpoints` | Full vertical slice for `User`, `UserProfile`, `TrainingWeek` | API completeness |
+| `phase-10_domain_remaining-entities` | `TrainingWeek`, `User`, `UserProfile` promoted to EF Core entities | Persistence completeness |
+| `📌 phase-11_api_remaining-model-endpoints` | **current phase** — Full vertical slice for `User`, `UserProfile`, `TrainingWeek` | API completeness |
 | `phase-12_security_jwt-bearer` | JWT Bearer authentication against Keycloak | AuthN |
 | `phase-12_security_jwt-bearer-cors-fix` | CORS configuration for the frontend dev origin | None — a narrow fix |
 | `phase-13_security_user-chain` | `sub` → `User` → `UserProfile` identity chain, JIT provisioning | Identity |
@@ -62,7 +59,7 @@ key column `Session` needs to reference it). That narrowness is deliberate — i
 
 ### How challenges work
 
-Additive challenges from `phase-09` are solved in the first commit of this branch — look
+Additive challenges from `phase-10` are solved in the first commit of this branch — look
 for the `SOLUTION:` commit at the top of this branch's git history.
 
 ```bash
@@ -70,159 +67,173 @@ git log --oneline          # find the SOLUTION commit hash
 git show <hash>            # inspect the solution in isolation
 ```
 
-### Challenge 1 — `ON DELETE` behavior, migration vs. `OnModelCreating`
+### Challenge 1 — required vs. optional `UserProfile` relationships
 
-They match, and here's how to check without guessing: open
-`Migrations/*_InitialCreate.cs` and find `onDelete: ReferentialAction.Restrict` on the
-`FK_SessionEntries_Exercises_ExerciseId` constraint. Then open
-`TractusDbContext.OnModelCreating()` and find the matching
-`.OnDelete(DeleteBehavior.Restrict)` on the `SessionEntry` → `Exercise` relationship. The
-migration is *generated from* the model, so this isn't a coincidence to verify by
-inspection alone — it's the entire mechanism `phase-09`'s README describes:
-"scaffolded from a diff against your current model."
+`UserProfile` → `User` is required because a profile with no owner isn't a coherent
+concept in this domain at all — there is no scenario where creating one without a user
+makes sense. `UserProfile` → `Session` is optional because sessions can exist (and, in
+this database, do exist — every session from `phase-02` onward) before ever being
+associated with a profile. Both could theoretically go the other way — a "required"
+`Session` → `UserProfile` link would just mean every session must be created *through* a
+profile, a legitimate design this repo doesn't happen to make. The actual test isn't
+"which is more correct" — it's "does data already exist, or will ever need to exist,
+without this relationship."
 
-### Challenge 2 — adding a `///` comment to `Reclassify()`
+### Challenge 2 — the migration shape with real non-null data from day one
 
-Already there — `ExerciseController.Reclassify()` was written with a `///` summary from
-the moment it was added in this branch's `SOLUTION:` commit for `phase-08`'s Challenge 3,
-one phase before this thought piece asked about it. Worth confirming directly: open
-`/swagger`, find `PATCH /Exercise/{id}/category`, and see the same text rendered there.
+It would need a two-step migration instead of one: add the column as nullable first,
+backfill every existing row with a real value (a data migration, not just a schema
+migration — something EF Core Migrations can express via raw SQL inside `Up()`, but
+doesn't generate for you), *then* a second migration altering the column to `NOT NULL`.
+Doing it in one step, the way this repo's `AddTrainingWeek`/`AddUserProfile` migrations
+do, only works because "optional, defaulting to `null`" is actually the correct semantics
+here — not a shortcut around a harder problem.
 
-### Challenge 4 — where a real team keeps a password-bearing connection string
+### Challenge 4 — is the `HasField`/`UsePropertyAccessMode` duplication phase-06's problem
 
-Not `appsettings.json`, and not `appsettings.Development.json` either, despite this repo
-doing exactly that — both files are ordinarily committed to source control. Real teams
-use environment variables, a secrets manager (Azure Key Vault, AWS Secrets Manager,
-HashiCorp Vault), or, for local development specifically, the .NET Secret Manager tool
-(`dotnet user-secrets`, which stores values outside the repo entirely, in a per-user
-profile directory). This repo's `appsettings.Development.json` connection string is a
-deliberate simplification for a teaching repo with no real secrets at stake — not a
-pattern to copy into a production codebase.
+No — and the distinction is worth being precise about. `phase-06`'s generic base removes
+duplication in *behavior*: `GetAllAsync()`, `AddAsync()`, and friends do the same thing
+for every entity, so one implementation serves all of them. The `HasField(...)` calls in
+`OnModelCreating()` aren't behavior — they're three separate, one-time *configuration*
+statements, each naming a different entity and a different field
+(`Session.entries`, `TrainingWeek.sessions`, `UserProfile.sessions`). A generic base can't
+absorb that: there's no method here to share, only a repeated *shape* of an unrelated
+configuration call. Repeated shape isn't automatically the same kind of duplication
+`phase-06` was built to solve.
 
-### Challenge 3 — the second migration
+### Challenge 3 — `[Range(1, 52)]` and the migration it doesn't produce
 
-### Challenge 5 — `SwaggerOperation` vs. `///` comments
+### Challenge 5 — `TotalSessions` and the migration it doesn't produce
 
-Both solved in code / discussed in this branch's `SOLUTION:` commit — see
-`Migrations/*_IncreasePrimaryMuscleLength.cs` for the generated `ALTER COLUMN` SQL.
+Both verified empirically, not just asserted — see `TrainingWeek.cs` in this branch's
+`SOLUTION:` commit for the full explanation of why `dotnet ef migrations add` scaffolds
+an empty migration for both, and why an *empty* migration and *no* migration aren't quite
+the same claim.
 
-### Thought piece — finishing the domain
+### Thought piece — the shape of finishing three entities
 
-This entire branch is the answer.
+Narrower than `phase-03`+`phase-05`+`phase-07`+`phase-08` combined — `phase-05`'s and
+`phase-07`'s architecture (EF Core entities, the service layer pattern) already exist;
+this phase only needed to *apply* them three more times, plus `phase-06`'s generic base,
+which is exactly why each model's vertical slice in this branch is small. See
+[Why we made this decision](#-why-we-made-this-decision) below.
 
 ---
 
 ## 💡 Why we made this decision
 
-**Persistence only, nothing above it — the same discipline `phase-05` established, applied
-to three more entities at once.** `TrainingWeek`, `User`, and `UserProfile` gain
-`DbSet<T>` properties, Data Annotations, Fluent API relationship configuration, and
-migrations — and nothing else. No repository, no service, no controller exists for any of
-them yet. That's not an oversight; it's the same "domain and persistence before anything
-above it" sequencing this repo has followed since `phase-01`, applied a second time to the
-entities that were left out of the first pass.
+**This is plumbing. The vertical-slice pattern from `phase-08` is automating tedious
+repetition — the "how do I expose a new EF Core entity through the API" decision, made
+once and reapplied.** Every one of this branch's three models follows the identical
+shape: `EfRepository<T>` gives CRUD for free, a thin service layer adds whatever
+model-specific logic actually exists, DTOs decouple the wire contract, a controller binds
+HTTP to service calls. None of that had to be redesigned for `TrainingWeek`, `User`, or
+`UserProfile` — the pattern already existed, from `phase-05` through `phase-08`, waiting
+to be applied a second, third, and fourth time.
 
-**FK-dependency order isn't arbitrary — it's what makes each migration valid on its own.**
-`TrainingWeek` has no foreign key to anything, so it can be migrated independently.
-`User` is the same — identity, nothing it depends on. `UserProfile` has a required foreign
-key to `User`, so its migration can only run *after* `User`'s table exists. Committing
-(and migrating) in this order — `TrainingWeek` → `User` → `UserProfile` — means every
-single commit in this branch leaves the database in a valid, migratable state on its own;
-reordering them would mean a commit whose migration fails on a fresh database.
+**A nested route expresses ownership that a flat one would only imply.**
+`POST /User/{userId}/profile` creates the profile *belonging to* that user — the URL
+itself states the ownership, instead of leaving it to a `userId` field buried in the
+request body. `GET /UserProfile/{id}` and `PATCH /UserProfile/{id}/display-name` stay
+flat, because once a profile exists, looking it up or updating it doesn't need to route
+through its owner — only *creating* one, tied to a specific user, benefits from the nested
+shape.
 
-**Nullable, `SetNull` foreign keys on `Session` — not required, not cascade.**
-`Session.TrainingWeekId` and `Session.UserProfileId` (both shadow properties, same pattern
-as `SessionEntry`'s `ExerciseId`/`SessionId`) are optional. Every `Session` row created in
-`phase-02` through `phase-09` predates these relationships entirely — a `NOT NULL`
-constraint would break every existing row the moment this migration ran. `OnDelete(DeleteBehavior.SetNull)`
-follows the same reasoning at the other end: deleting a `TrainingWeek` or a `UserProfile`
-orphans its sessions (`TrainingWeekId`/`UserProfileId` becomes `null`) rather than
-destroying real logged training data, or blocking the delete outright.
+**Route casing stays `[Route("[controller]")]`, matching every existing controller —
+not a new decision, the same one already logged.** `phase-plan.md`'s own route examples
+for this phase are plural and lowercase (`/users`, `/training-weeks`), mirroring Java's
+convention. This port settled on `[controller]`-token routing back in `phase-08`
+(producing `/Exercise`, `/Session`) and logged the resulting singular/capitalized URLs as
+a deliberate, accepted divergence in `phase-09`'s `review-flags.md`. Introducing a second
+casing convention for exactly three new controllers would be a worse outcome than staying
+consistent with the first seven.
 
-**Postgres reserves `user` — and this repo dodges it by convention, not by naming the
-table explicitly.** If you've worked through the Java branch, `User`'s JPA entity needed
-an explicit `@Table(name = "users")` to avoid colliding with Postgres's reserved `user`
-keyword. EF Core's default table-naming convention already pluralizes `DbSet<User> Users`
-to a table named `"Users"` — the collision is avoided by accident, not by a deliberate
-`[Table("Users")]` annotation anywhere in this codebase. Worth knowing precisely *why* it
-works: a team that overrode the convention (an explicit `[Table("User")]`, or a
-`modelBuilder.Entity<User>().ToTable("User")` call) would hit the exact same Postgres
-error Java did. The framework default saved this repo from the problem; it isn't immune
-to it.
+**The uniqueness check is honest about what it actually guards, not what the phase plan
+assumes it guards.** `phase-plan.md` frames the service-level username/email check as
+sitting "ahead of the database's own `UNIQUE` constraint" — but no such constraint exists
+in this database; `User` was promoted to an entity in `phase-10` without one, and adding
+one now would need a migration this phase's own thought-piece goal says shouldn't be
+necessary. `UserService`'s check is real and it works — but it's the *only* enforcement
+here, not a friendlier error message in front of a real guarantee. Two concurrent
+requests for the same username could both pass the service-level check and both succeed,
+a race this repo doesn't currently close. See `review-flags.md` for the full reasoning
+and the open question about whether that gap should be closed in a later phase.
 
 ```mermaid
-erDiagram
-    TrainingWeek ||--o{ Session : "Sessions (optional FK)"
-    UserProfile ||--o{ Session : "Sessions (optional FK)"
-    User ||--|| UserProfile : "required FK"
-    SessionEntry }o--|| Exercise : "required FK"
-    Session ||--o{ SessionEntry : "required FK"
+flowchart LR
+    Client(["HTTP client"]) -->|"POST /User/{userId}/profile"| UC["UserController"]
+    UC -->|"nested — expresses ownership"| UPS["IUserProfileService.CreateForUserAsync"]
+    UPS --> UR["IUserRepository"]
+    UPS --> UPR["IUserProfileRepository"]
+    Client -->|"GET/PATCH /UserProfile/{id}"| UPC["UserProfileController"]
+    UPC -->|"flat — no owner in the URL"| UPS
 ```
 
 ---
 
 ## 🎯 What we're doing in this branch
 
-- Promote `TrainingWeek` to an EF Core entity — auto-properties with `private set`, a
-  materialization constructor, a `DbSet<TrainingWeek>` on `TractusDbContext`, Fluent API
-  configuring its one-to-many relationship to `Session` (nullable, `SetNull` on delete).
-  Migration: creates the `TrainingWeeks` table, adds `TrainingWeekId` to `Sessions`.
-- Promote `User` to an EF Core entity the same way — `Username`/`Email` gain `[Required]`/
-  `[MaxLength]`. Migration: creates the `Users` table only (nothing references it yet).
-- Promote `UserProfile` to an EF Core entity — Fluent API configuring its required
-  one-to-one relationship to `User` and its one-to-many relationship to `Session`
-  (nullable, `SetNull`, same reasoning as `TrainingWeek`'s). Migration: creates the
-  `UserProfiles` table, adds `UserProfileId` to `Sessions`.
-- Three separate `dotnet ef migrations add` commands, three separate `dotnet ef database
-  update` runs against the live Postgres database — same discipline `phase-09` established,
-  exercised three more times in FK-dependency order.
+- **`User`** — `IUserRepository`/`UserRepository` (extends `EfRepository<User>`),
+  `IUserService`/`UserService` (adds the username/email uniqueness check), `UserRequest`/
+  `UserResponse`, `UserController` — `POST /User`, `GET /User/{id}`, and the nested
+  `POST /User/{userId}/profile`.
+- **`UserProfile`** — `IUserProfileRepository`/`UserProfileRepository`,
+  `IUserProfileService`/`UserProfileService` (`CreateForUserAsync`,
+  `UpdateDisplayNameAsync`), `UserProfileResponse`/`UpdateDisplayNameRequest`,
+  `UserProfileController` — `GET /UserProfile/{id}`, `PATCH /UserProfile/{id}/display-name`.
+- **`TrainingWeek`** — `ITrainingWeekRepository`/`TrainingWeekRepository` (adds
+  `AssignSessionAsync`, setting a shadow foreign key directly — see
+  [What to notice in the code](#-what-to-notice-in-the-code)), `ITrainingWeekService`/
+  `TrainingWeekService`, `TrainingWeekRequest`/`TrainingWeekResponse`,
+  `TrainingWeekController` — `POST /TrainingWeek`, `GET /TrainingWeek/{id}`, and
+  `POST /TrainingWeek/{weekId}/sessions/{sessionId}`.
+- One commit per model — repository, service, DTOs, mapping, controller together, matching
+  the Java branch's own commit structure for this phase.
+- No changes anywhere to `TractusDbContext`, `GlobalExceptionHandler`, Mapster
+  configuration, or any existing test — the entire point this phase's "Abstraction we
+  earned" section is about.
 
 ---
 
 ## 🏆 The abstraction we earned
 
-> The migration history — `InitialCreate` → `IncreasePrimaryMuscleLength` →
-> `AddTrainingWeek` → `AddUser` → `AddUserProfile` — is a readable changelog. Anyone could
-> reconstruct this domain's evolution from the migration file names alone, in order, without
-> reading a single line of application code: exercises and sessions first, a length
-> adjustment, then three more entities added one dependency-safe step at a time. That's the
-> same payoff Flyway gives the Java branch's `V1`–`V5` migration files — arrived at through
-> EF Core's scaffold-then-review model instead of hand-written SQL, but the narrative
-> readability of the history itself survives the swap intact.
+> Three new models absorbed into the existing layered architecture with zero changes to
+> the exception handler, the Mapster configuration, the migrations already applied, or a
+> single existing test. Every new class in this branch is *additive* — nothing in
+> `phase-01` through `phase-10` needed to change shape to make room for `User`,
+> `UserProfile`, or `TrainingWeek`. That's the concrete, checkable version of "the
+> architecture holds up" — not an assertion, a diff you can read.
 
 ---
 
 ## 🧑🏻‍🏫 Learning goals
 
 ### Understand
-- **Explain** why these commits touch only the domain and migration layers, nothing
-  above — the same "persistence before anything that depends on it" sequencing from
-  `phase-01`, not a new rule.
-- **Discuss** nullable vs. required foreign keys for `Session.TrainingWeekId`/
-  `Session.UserProfileId` — existing seed rows predate the relationship, so a required FK
-  would break every one of them the moment the migration ran.
+- **Explain** why no migration is needed even though three new controllers and a dozen
+  new endpoints are added — the schema `phase-10` built is already complete for what this
+  branch exposes; nothing about adding a controller or a service changes a table.
 
 ### Apply
-- **Configure** a plain C# class as an EF Core entity — Fluent API relationship setup, a
-  materialization constructor, same pattern as `phase-05`'s `Exercise`/`Session`/
-  `SessionEntry` conversion, applied to three more classes.
-- **Generate** a migration that adds a table and alters an existing table (`Session`, for
-  its new FK column) in the same file.
-- **Wire** a bidirectional one-to-many/many-to-one relationship and identify which side
-  owns the foreign key — the entity with the FK property (or, here, shadow property) does;
-  `Session` owns `TrainingWeekId` and `UserProfileId`, not `TrainingWeek` or `UserProfile`.
+- **Demonstrate** a full vertical slice for a new model, following the `phase-08` pattern
+  exactly — repository, service, DTOs, controller, for three separate entities.
+- **Wire** a nested resource route (`/User/{userId}/profile`) expressing ownership at the
+  URL level.
+- **Implement** a service-level uniqueness check (username/email) ahead of — or, in this
+  branch's honest case, in place of — the database's own constraint, for a client-friendly
+  error message.
 
 ### Analyze
-- **Examine** each of this branch's three commits and confirm what changed in each
-  layer — domain, migration, nothing else — the same verification `phase-07`'s dependency
-  direction check asked for, applied here to a persistence-only change instead of a
-  full-stack one.
+- **Compare** the diff for each of this branch's three commits against `phase-08`'s
+  `ExerciseController`/`ExerciseService` commit — same shape, different entity, and that
+  similarity is the point: nothing about *how* a model gets exposed needed rediscovering.
+- **Identify** where the username/email uniqueness check lives (`UserService`, not
+  `UserController` or `UserRepository`) and explain why that's the only layer that's
+  actually appropriate for it.
 
 ### Evaluate
-- **Assess** the consequence of `Session.UserProfileId` being nullable rather than
-  required — what does that mean for the 20+ session rows already in this database from
-  every previous phase's testing, and what's the actual trade-off against making it
-  required from the start?
+- **Assess** whether `POST /TrainingWeek/{weekId}/sessions/{sessionId}` (updating a
+  relationship between two existing resources, not creating a new one) is the right verb
+  choice — see Challenge 2 below for the concrete alternative to argue against.
 
 ---
 
@@ -230,59 +241,60 @@ erDiagram
 
 | Concept | Plain English |
 |---|---|
-| **FK-dependency order** | Migrating entities in the order their foreign keys require — an entity with no dependencies first, a dependent entity only after what it depends on already exists. |
-| **`DeleteBehavior.SetNull`** | On delete, set the dependent's foreign key to `null` instead of deleting the dependent row (cascade) or blocking the delete (restrict) — appropriate when the relationship is optional. |
-| **Nullable foreign key** | A foreign key column that allows `NULL` — the relationship is optional, and existing rows created before the relationship existed don't need retroactive values. |
-| **Migration history as changelog** | A repo's `Migrations/` folder, read in order, narrates the domain's evolution — the same property Flyway's versioned SQL files give the Java branch. |
+| **Vertical slice** | Every layer (repository → service → DTO → controller) implemented for one model, end to end, rather than one layer implemented for every model at once. |
+| **Nested resource route** | A URL that encodes ownership or containment — `/User/{userId}/profile` says "the profile belonging to this user" more directly than a flat route with a body field would. |
+| **Service-level uniqueness check** | Application-layer validation catching a duplicate before it reaches the database — friendlier than a raw constraint violation, but only as strong as whatever backs it. |
+| **Shadow foreign key assignment** | Setting a shadow property's value directly via `ChangeTracker`/`EntityEntry.Property(...)` — necessary when there's no navigation property to set it through declaratively. |
 
 ---
 
 ## 🔍 What to notice in the code
 
-**[`Tractus/Domain/TrainingWeek.cs`](Tractus/Domain/TrainingWeek.cs), [`User.cs`](Tractus/Domain/User.cs), [`UserProfile.cs`](Tractus/Domain/UserProfile.cs)**
-Same conversion `Exercise`/`Session`/`SessionEntry` went through in `phase-05` — `readonly`
-fields and expression-bodied getters become `{ get; private set; }` auto-properties, each
-class gains a private materialization constructor. Every public constructor's signature is
-unchanged — every existing call site (`Tractus.Tests`) kept working without modification.
+**[`Tractus/Persistence/TrainingWeekRepository.cs`](Tractus/Persistence/TrainingWeekRepository.cs)**
+`AssignSessionAsync()` is the one genuinely new technique in this branch.
+`Session` has no `TrainingWeek` navigation property at all — only `TrainingWeek.Sessions`
+exists, in the other direction — so there's no domain-level way to say "this session now
+belongs to this week." The fix: `Context.Entry(session).Property("TrainingWeekId")
+.CurrentValue = week.Id;` sets the shadow foreign key directly through EF Core's change
+tracker. This is the same shadow property `CountEntriesForSessionAsync()` has been
+*reading* via `EF.Property<T>()` since `phase-07`; this is the first place in this repo
+that *writes* one directly instead of relying on relationship fixup.
 
-**[`Tractus/Persistence/TractusDbContext.cs`](Tractus/Persistence/TractusDbContext.cs)**
-Three new `DbSet<T>` properties, and `OnModelCreating()` grows three more relationship
-configurations — `TrainingWeek` ↔ `Session`, `User` ↔ `UserProfile`, `UserProfile` ↔
-`Session`. `TrainingWeek.Sessions` and `UserProfile.Sessions` both need the same
-`.HasField("sessions").UsePropertyAccessMode(PropertyAccessMode.Field)` configuration
-`Session.Entries` needed back in `phase-05`, for the same reason — neither collection
-property has a public setter.
+**[`Tractus/Services/UserService.cs`](Tractus/Services/UserService.cs)**
+The uniqueness check — read `review-flags.md`'s phase-11 entry alongside this file for
+why it's the only thing standing between two identical usernames and a database that
+would otherwise accept both.
 
-**[`Tractus/Migrations/`](Tractus/Migrations/)**
-Three new migration files, applied against the live Postgres database in order. Open
-`*_AddUserProfile.cs` specifically and find the two separate operations in its `Up()` —
-`CreateTable("UserProfiles", ...)` and `AddColumn<Guid>("UserProfileId", table: "Sessions",
-nullable: true)` — one migration file, two schema changes, exactly what the phase plan's
-"FK columns Session needs added in the same migration" describes.
+**[`Tractus/Controllers/UserController.cs`](Tractus/Controllers/UserController.cs)**
+`CreateProfile()`'s route, `[HttpPost("{userId}/profile")]`, is the nested-ownership code
+goal made concrete. Compare it to `SessionController.AddEntry()`'s
+`[HttpPost("{id}/entries")]` from `phase-08` — same shape, same reasoning, a different
+entity pair.
 
 ---
 
 ## ▶️ Running this branch
 
-Requires the same running Postgres instance as `phase-09`.
+Requires the same running Postgres instance as `phase-09`/`phase-10` — no new migrations,
+so no `dotnet ef database update` needed beyond what `phase-10` already applied.
 
 ```
-dotnet ef database update --project Tractus
 dotnet build
 dotnet run --project Tractus
 ```
 
-There's nothing new to call — no controller exposes `TrainingWeek`, `User`, or
-`UserProfile` yet. Confirm the schema directly instead:
+```bash
+curl -X POST http://localhost:5000/User -H "Content-Type: application/json" \
+  -d '{"username":"dean","email":"dean@example.com"}'
 
-```
-dotnet ef migrations list --project Tractus
-```
+curl -X POST http://localhost:5000/User/{userId}/profile -H "Content-Type: application/json" \
+  -d '{"displayName":"Dean"}'
 
-should show five migrations, in order:
-`InitialCreate`, `IncreasePrimaryMuscleLength`, `AddTrainingWeek`, `AddUser`,
-`AddUserProfile`. Every one of these commands, and every migration in this list, was run
-against this exact branch and a real local Postgres instance while it was being built.
+curl -X POST http://localhost:5000/TrainingWeek -H "Content-Type: application/json" \
+  -d '{"weekNumber":1,"startDate":"2026-01-05"}'
+
+curl -X POST http://localhost:5000/TrainingWeek/{weekId}/sessions/{sessionId}
+```
 
 ```
 dotnet test
@@ -296,44 +308,47 @@ rules only.
 ## ✏️ Challenges for students
 
 **Challenge 1 — Analytical**
-`UserProfile`'s relationship to `User` is required (`IsRequired()`); its relationship to
-`Session` is optional (nullable FK, `SetNull`). Both are one-to-something relationships
-owned by the "many" or dependent side. What's the actual product reasoning for why one is
-required and the other isn't — could you defend making both required, or both optional?
+`UserService`'s uniqueness check queries the database for an existing username/email,
+then inserts, as two separate operations. Describe the race condition this leaves open —
+two concurrent requests, same username — and why a database-level `UNIQUE` constraint
+(which this branch doesn't have) would close it in a way the service-level check alone
+cannot.
 
 **Challenge 2 — Analytical**
-Open `Migrations/*_AddTrainingWeek.cs` and find the `AddColumn` operation for
-`Sessions.TrainingWeekId`. What would the migration have needed to look like differently
-if this repo already had real production data with sessions that *needed* a non-null
-`TrainingWeekId` from day one? (You don't need to write it — describe the shape.)
+`POST /TrainingWeek/{weekId}/sessions/{sessionId}` has no request body — it updates a
+relationship using only two ids already in the URL. Would `PATCH` or `PUT` be a more
+defensible verb choice than `POST` here? Argue for the alternative, then argue against
+your own answer.
 
 **Challenge 3 — Additive**
-`TrainingWeek` has no Data Annotations at all right now — `WeekNumber` and `StartDate` are
-unconstrained. Add `[Range(1, 52)]` to `WeekNumber` (a training week number should be
-between 1 and 52), migrate the change, and confirm `dotnet ef migrations add` actually
-produces a schema change (a `CHECK` constraint) — or explain why it might not.
+Add `DELETE /User/{userId}/profile`, deleting the `UserProfile` row itself. Unlike
+`TrainingWeek`/`Session` (an optional relationship, unlinked via `SetNull`), `UserProfile`'s
+relationship to `User` is required — there's no "unlink but keep the row" option here, only
+delete. Implement it, and add a comment explaining why that option isn't available for this
+pair the way it is for `TrainingWeek` and `Session`.
 
 **Challenge 4 — Analytical**
-`TrainingWeek.Sessions` and `UserProfile.Sessions` both need the exact same
-`.HasField("sessions").UsePropertyAccessMode(PropertyAccessMode.Field)` Fluent API call.
-Is this the kind of duplication `phase-06`'s generic repository base was built to remove?
-Why or why not — what's actually different about this duplication?
+`TrainingWeekController` and `UserController` both have a nested `POST` route. Compare
+`AssignSessionAsync()`'s shadow-property-write technique to `CreateProfile()`'s approach
+(which just constructs a new `UserProfile` referencing an existing `User` normally). Why
+does assigning a session to a week need the lower-level technique, while creating a
+profile for a user doesn't?
 
 **Challenge 5 — Additive (stretch)**
-Add a `TotalSessions` computed property to `TrainingWeek` (not persisted — a `get`-only
-property summing something derivable from `Sessions`, the same "derived, never stored"
-principle `SessionService.ComputeSiRisk()` established in `phase-07`). Confirm via
-`dotnet ef migrations add` that it produces *no* migration at all — why wouldn't it?
+Add `GET /TrainingWeek/{id}/sessions` returning just the session summaries for one week
+(reuse `SessionResponse`), instead of requiring a client to fetch the whole
+`TrainingWeekResponse` to see them.
 
 ---
 
 ## 💭 Thought pieces for the next branch
 
-1. Three entities exist in the schema now with no repositories, services, or controllers.
-   What's the actual shape of the work to finish them — is it three repeats of
-   `phase-03`+`phase-05`+`phase-07`+`phase-08` combined, or something narrower?
+1. What is the attack surface of an API with zero authentication?
+2. Sessions vs. tokens — what does "stateless" actually buy a REST API?
+3. Is the `User`/`UserProfile` split already shaped correctly for adding credentials later?
+4. Should an unauthorized read return 403 or 404? Why does the choice matter?
 
 ---
 
-*Previous branch: `phase-09_api_swagger-postgres`*
-*Next branch: `phase-11_api_remaining-model-endpoints`*
+*Previous branch: `phase-10_domain_remaining-entities`*
+*Next branch: `phase-12_security_jwt-bearer`*
