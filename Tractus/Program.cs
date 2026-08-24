@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Tractus;
 using Tractus.Persistence;
+using Tractus.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,6 +37,13 @@ builder.Services.AddDbContext<TractusDbContext>((serviceProvider, options) =>
 // same lifetime a real per-request unit of work will use once phase-08 adds controllers.
 builder.Services.AddScoped<IExerciseRepository, ExerciseRepository>();
 builder.Services.AddScoped<ISessionRepository, SessionRepository>();
+
+// NOTE (phase-07): the service layer sits between the repositories above and everything
+// below — no [Service]-equivalent attribute needed, same explicit-registration pattern
+// used for repositories since phase-04.
+builder.Services.AddScoped<IExerciseService, ExerciseService>();
+builder.Services.AddScoped<ISessionService, SessionService>();
+
 builder.Services.AddScoped<DomainWiringDemo>();
 builder.Services.AddScoped<ICatalogueSummary, CatalogueSummary>();
 
@@ -61,14 +69,14 @@ using (var scope = app.Services.CreateScope())
     Console.WriteLine($"Catalogue summary: {await summary.DescribeAsync()}");
 }
 
-/* A second, independent scope — same lesson as phase-04, still true with EF Core and the
- * generic repository base in the picture: this scope gets its own TractusDbContext and
- * its own ExerciseRepository, but both are configured against the same singleton
- * DbConnection, so GetAllAsync() still sees every row the first scope inserted. */
+/* A second, independent scope — same lesson as phase-04, still true with the service
+ * layer on top: this scope gets its own TractusDbContext, ExerciseRepository, and
+ * ExerciseService, but all of it is configured against the same singleton DbConnection,
+ * so GetAllAsync() still sees every row the first scope inserted. */
 using (var secondScope = app.Services.CreateScope())
 {
-    var secondScopeExerciseRepository = secondScope.ServiceProvider.GetRequiredService<IExerciseRepository>();
-    var rowsSeenFromSecondScope = await secondScopeExerciseRepository.GetAllAsync();
+    var secondScopeExerciseService = secondScope.ServiceProvider.GetRequiredService<IExerciseService>();
+    var rowsSeenFromSecondScope = await secondScopeExerciseService.GetAllAsync();
     Console.WriteLine($"Second scope sees {rowsSeenFromSecondScope.Count} exercise rows (same singleton connection).");
 }
 

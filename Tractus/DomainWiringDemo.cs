@@ -1,60 +1,55 @@
 using Tractus.Domain;
-using Tractus.Persistence;
+using Tractus.Services;
 
 namespace Tractus;
 
-/* Everything phase-01/phase-02's DemoDomainWiring() did, minus every line of SQL. This
- * class's constructor is the "manual dependency injection" code goal made literal: it
- * takes IExerciseRepository and ISessionRepository as parameters and never constructs
- * either itself, never opens a connection, never knows ADO.NET exists.
- *
- * NOTE: Run() became RunAsync() in phase-06 — every repository call below now goes
- * through async/await, matching EF Core's own async API. Nothing about what this class
- * does changed, only how it awaits the work being done. */
+/* Everything phase-01/phase-02's DemoDomainWiring() did, minus every line of SQL — and,
+ * since phase-07, minus every direct repository call too. This class's constructor takes
+ * IExerciseService and ISessionService, never IExerciseRepository or ISessionRepository —
+ * "repositories used exclusively from within services" means exactly this: the
+ * presentation layer has no repository dependency anywhere in this file. */
 public class DomainWiringDemo
 {
-    private readonly IExerciseRepository exerciseRepository;
-    private readonly ISessionRepository sessionRepository;
+    private readonly IExerciseService exerciseService;
+    private readonly ISessionService sessionService;
 
-    public DomainWiringDemo(IExerciseRepository exerciseRepository, ISessionRepository sessionRepository)
+    public DomainWiringDemo(IExerciseService exerciseService, ISessionService sessionService)
     {
-        this.exerciseRepository = exerciseRepository;
-        this.sessionRepository = sessionRepository;
+        this.exerciseService = exerciseService;
+        this.sessionService = sessionService;
     }
 
     public async Task RunAsync()
     {
         var seedCatalogue = new List<Exercise>
         {
-            new(Guid.NewGuid(), "Half Kneel Press", "Vertical Push", "Press", "Shoulders"),
-            new(Guid.NewGuid(), "Trap Bar Deadlift", "Hinge Power", "Hinge", "Posterior Chain"),
-            new(Guid.NewGuid(), "Suitcase Carry", "Anti-Rotation / SI", "Carry", "Obliques"),
-            new(Guid.NewGuid(), "Chest Supported Row", "Horizontal Pull", "Pull", "Upper Back"),
-            new(Guid.NewGuid(), "Pallof Press", "Anti-Rotation / SI", "Anti-Rotation", "Core"),
-            new(Guid.NewGuid(), "Goblet Squat", "Bilateral Lower Body", "Squat", "Quadriceps"),
+            new(Guid.NewGuid(), "Half Kneel Press", "Vertical Push", "Press", "Shoulders", MovementPredictability.Controlled),
+            new(Guid.NewGuid(), "Trap Bar Deadlift", "Hinge Power", "Hinge", "Posterior Chain", MovementPredictability.Controlled),
+            new(Guid.NewGuid(), "Suitcase Carry", "Anti-Rotation / SI", "Carry", "Obliques", MovementPredictability.Dynamic),
+            new(Guid.NewGuid(), "Chest Supported Row", "Horizontal Pull", "Pull", "Upper Back", MovementPredictability.Controlled),
+            new(Guid.NewGuid(), "Pallof Press", "Anti-Rotation / SI", "Anti-Rotation", "Core", MovementPredictability.Controlled),
+            new(Guid.NewGuid(), "Goblet Squat", "Bilateral Lower Body", "Squat", "Quadriceps", MovementPredictability.Controlled),
             /* SOLUTION (phase-01 Challenge 3): a seventh catalogue entry, seeded and then
              * deleted below, deliberately never wired into a SessionEntry so removing
              * it doesn't disturb the catalogue[n] indices the session-building code
              * further down still relies on. */
-            new(Guid.NewGuid(), "Face Pull", "Horizontal Pull", "Pull", "Rear Delts"),
+            new(Guid.NewGuid(), "Face Pull", "Horizontal Pull", "Pull", "Rear Delts", MovementPredictability.Controlled),
         };
 
         foreach (var exercise in seedCatalogue)
         {
-            await exerciseRepository.AddAsync(exercise);
+            await exerciseService.AddAsync(exercise);
         }
 
         var gobletSquat = seedCatalogue.Single(e => e.Name == "Goblet Squat");
-        await exerciseRepository.UpdateCategoryAsync(gobletSquat.Id, "Squat");
+        await exerciseService.UpdateCategoryAsync(gobletSquat.Id, "Squat");
 
-        /* SOLUTION (phase-01 Challenge 3): remove one exercise from the catalogue before
-         * it's printed — Face Pull, the seventh seed entry, which nothing below
-         * references by index. facePull is already tracked (it was just AddAsync()'d),
-         * so Delete() can take it directly — no need to re-fetch via GetByIdAsync(). */
+        // SOLUTION (phase-01 Challenge 3): Face Pull is already tracked, so Delete() can
+        // take it directly — no need to re-fetch.
         var facePull = seedCatalogue.Single(e => e.Name == "Face Pull");
-        exerciseRepository.Delete(facePull);
+        exerciseService.Delete(facePull);
 
-        var catalogue = await exerciseRepository.GetAllAsync();
+        var catalogue = await exerciseService.GetAllAsync();
 
         var session = new Session(Guid.NewGuid(), DateOnly.FromDateTime(DateTime.Today));
 
@@ -95,16 +90,27 @@ public class DomainWiringDemo
 
         trainingWeek.AddSession(session2);
 
-        await sessionRepository.AddAsync(session);
-        await sessionRepository.AddAsync(session2);
-        var persistedSessions = await sessionRepository.GetAllAsync();
+        await sessionService.AddAsync(session);
+        await sessionService.AddAsync(session2);
+
+        /* This is the cross-entity operation the phase-07 README is about: loads
+         * `session` and the Pallof Press exercise from two different repositories
+         * (inside SessionService), builds a new SessionEntry referencing both, and
+         * saves — logic that couldn't live in ExerciseService or ISessionRepository
+         * alone. */
+        var pallofPress = catalogue.Single(e => e.Name == "Pallof Press");
+        await sessionService.AddEntryToSessionAsync(
+            session.Id, pallofPress.Id, Mode.SetRepPerSide, Laterality.Right,
+            sets: 3, reps: 10, resistance: 8, resistanceUnit: "kg", distanceM: 0, timeMin: 0);
+
+        var persistedSessions = await sessionService.GetAllAsync();
 
         var user = new User(Guid.NewGuid(), "dean", "dean@example.com");
         var profile = new UserProfile(Guid.NewGuid(), user, "Dean");
         profile.AddSession(session);
         profile.AddSession(session2);
 
-        Console.WriteLine("Tractus.NET — phase-06 domain wiring demo (generic repository base, async throughout)");
+        Console.WriteLine("Tractus.NET — phase-07 domain wiring demo (via services, no repository calls in this file)");
         Console.WriteLine("Exercise catalogue:");
         foreach (var exercise in catalogue)
         {
@@ -122,31 +128,40 @@ public class DomainWiringDemo
         Console.WriteLine(profile);
 
         Console.WriteLine();
-        Console.WriteLine("Sessions round-tripped through SessionRepository (entries genuinely persisted, via .Include()):");
+        Console.WriteLine("Sessions round-tripped through SessionService (entries genuinely persisted, via .Include()):");
         foreach (var persisted in persistedSessions)
         {
             Console.WriteLine($"  Session {persisted.Id} [{persisted.Date}] — {persisted.Entries.Count} entries");
         }
 
-        Console.WriteLine($"Session row count (via COUNT(*), no rows fetched): {await sessionRepository.CountAsync()}");
+        Console.WriteLine($"Session row count (via COUNT(*), no rows fetched): {await sessionService.CountAsync()}");
 
         // SOLUTION (phase-05 Challenge 3): retrieve every exercise in a given category
         // via LINQ instead of hand-written SQL.
         Console.WriteLine();
         Console.WriteLine("Exercises in category 'Anti-Rotation / SI':");
-        foreach (var exercise in await exerciseRepository.FindByCategoryAsync("Anti-Rotation / SI"))
+        foreach (var exercise in await exerciseService.FindByCategoryAsync("Anti-Rotation / SI"))
         {
             Console.WriteLine($"  {exercise}");
         }
+
+        // SiRisk and trunk load — derived, never stored, computed fresh here.
+        Console.WriteLine();
+        Console.WriteLine($"SiRisk per entry in session {session.Id}:");
+        foreach (var entry in session.Entries)
+        {
+            Console.WriteLine($"  {entry.Exercise.Name,-22} Laterality={entry.Laterality,-9} Predictability={entry.Exercise.MovementPredictability,-13} SiRisk={sessionService.ComputeSiRisk(entry)}");
+        }
+        Console.WriteLine($"Session trunk load (sum of Resistance across 'Anti-Rotation / SI' entries): {sessionService.ComputeSessionTrunkLoad(session)}");
 
         /* SOLUTION (phase-05 Challenge 5, stretch): delete session2 and confirm — by
          * querying SessionEntries directly, before and after — that the cascade-delete
          * rule configured in TractusDbContext actually removed its entries too, not
          * just the session row itself. session2 is already tracked, so Delete() can
          * take it directly. */
-        var entriesBeforeDelete = await sessionRepository.CountEntriesForSessionAsync(session2.Id);
-        sessionRepository.Delete(session2);
-        var entriesAfterDelete = await sessionRepository.CountEntriesForSessionAsync(session2.Id);
+        var entriesBeforeDelete = await sessionService.CountEntriesForSessionAsync(session2.Id);
+        sessionService.Delete(session2);
+        var entriesAfterDelete = await sessionService.CountEntriesForSessionAsync(session2.Id);
         Console.WriteLine();
         Console.WriteLine($"Cascade-delete check: session2 had {entriesBeforeDelete} entries before delete, {entriesAfterDelete} after.");
     }
