@@ -9,6 +9,14 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <!-- NOTE (phase-15): SQLite in-memory for repository tests — the same choice
+         phase-plan.md's own open question #3 already made for the app itself, applied
+         here to the test suite for the identical reason: real relational/SQL semantics
+         (foreign keys, constraints actually enforced), unlike EF Core's InMemory
+         provider. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.1" />
+    <!-- NOTE (phase-15): brings in WebApplicationFactory<T> for the one integration test. -->
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.9" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="Moq" Version="4.20.72" />
     <PackageReference Include="xunit" Version="2.9.2" />

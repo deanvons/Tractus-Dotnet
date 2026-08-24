@@ -215,10 +215,25 @@ app.MapControllers();
  * in Tractus/Migrations/ (scaffolded via `dotnet ef migrations add`) that haven't been
  * applied to this database yet, tracked in the __EFMigrationsHistory table. This scope
  * still only exists to run that once at startup, same job EnsureCreated() did before it. */
-using (var scope = app.Services.CreateScope())
+/* NOTE (phase-15): skipped under the "Testing" environment — Tractus.Tests/Integration's
+ * WebApplicationFactory<Program> boots this entire file, migrations included, and
+ * Migrate() applies Npgsql-generated migrations that assume a Postgres connection. The
+ * integration test swaps TractusDbContext to a throwaway SQLite in-memory database via
+ * ConfigureTestServices() specifically so the test suite never needs a real Postgres
+ * instance running — EnsureCreated() (called by the test setup itself, not here) builds
+ * that database's schema straight from the model instead. */
+if (!app.Environment.IsEnvironment("Testing"))
 {
+    using var scope = app.Services.CreateScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<TractusDbContext>();
     dbContext.Database.Migrate();
 }
 
 app.Run();
+
+// NOTE (phase-15): top-level statements generate an internal Program class by default —
+// invisible to Tractus.Tests, a separate assembly. This partial declaration is the
+// standard, minimal fix that lets WebApplicationFactory<Program> reference it at all.
+public partial class Program
+{
+}
