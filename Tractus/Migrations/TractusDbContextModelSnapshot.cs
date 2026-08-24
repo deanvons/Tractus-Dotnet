@@ -53,7 +53,7 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Exercises");
+                    b.ToTable("Exercises", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.Session", b =>
@@ -77,7 +77,7 @@ namespace Tractus.Migrations
 
                     b.HasIndex("UserProfileId");
 
-                    b.ToTable("Sessions");
+                    b.ToTable("Sessions", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.SessionEntry", b =>
@@ -126,7 +126,7 @@ namespace Tractus.Migrations
 
                     b.HasIndex("SessionId");
 
-                    b.ToTable("SessionEntries");
+                    b.ToTable("SessionEntries", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.TrainingWeek", b =>
@@ -143,7 +143,7 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("TrainingWeeks");
+                    b.ToTable("TrainingWeeks", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.User", b =>
@@ -164,7 +164,7 @@ namespace Tractus.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("Users");
+                    b.ToTable("Users", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.UserProfile", b =>
@@ -186,7 +186,7 @@ namespace Tractus.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
-                    b.ToTable("UserProfiles");
+                    b.ToTable("UserProfiles", (string)null);
                 });
 
             modelBuilder.Entity("Tractus.Domain.Session", b =>
