@@ -10,4 +10,9 @@ public interface ISessionRepository : IRepository<Session>
 {
     Task<int> CountAsync();
     Task<int> CountEntriesForSessionAsync(Guid sessionId);
+
+    /* NOTE (phase-07): persists a new SessionEntry already wired into a tracked
+     * Session's Entries collection via Session.AddEntry(). See SessionRepository for
+     * why this can't just be "call Update(session) and let EF Core figure it out." */
+    Task AddEntryAsync(SessionEntry entry);
 }

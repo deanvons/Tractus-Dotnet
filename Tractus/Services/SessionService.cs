@@ -50,8 +50,12 @@ public class SessionService : ISessionService
         var entry = new SessionEntry(Guid.NewGuid(), exercise, mode, laterality,
             done: false, sets, reps, resistance, resistanceUnit, distanceM, timeMin);
 
+        /* NOTE: session.AddEntry() wires the new entry into the domain object; the
+         * repository's AddEntryAsync() is what actually persists it — not Update(session).
+         * See SessionRepository.AddEntryAsync() for why Update() is the wrong tool here;
+         * this was a genuine bug caught while building this method, not a hypothetical. */
         session.AddEntry(entry);
-        sessionRepository.Update(session);
+        await sessionRepository.AddEntryAsync(entry);
     }
 
     /* Pure function — no repository call at all. Derives a risk level from data already

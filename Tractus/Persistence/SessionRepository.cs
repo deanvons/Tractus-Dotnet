@@ -31,4 +31,23 @@ public class SessionRepository : EfRepository<Session>, ISessionRepository
     // property to write `entry.SessionId` against.
     public async Task<int> CountEntriesForSessionAsync(Guid sessionId) =>
         await Context.SessionEntries.CountAsync(entry => EF.Property<Guid>(entry, "SessionId") == sessionId);
+
+    /* NOTE (phase-07): a genuine bug, caught while building this method, not a
+     * hypothetical. SessionService.AddEntryToSessionAsync() calls Session.AddEntry(entry)
+     * to wire a new SessionEntry into an already-tracked Session's Entries collection,
+     * then needs to persist it. The first attempt called the inherited Update(session) —
+     * that produced a DbUpdateConcurrencyException ("expected to affect 1 row, affected
+     * 0"), because Update() walks the whole reachable graph, finds `entry` untracked
+     * with an already-populated (client-generated) Guid key, and — with no way to tell
+     * a fresh client-generated key apart from one that already exists in the
+     * database — marks it Modified instead of Added, generating an UPDATE for a row
+     * that was never inserted. Explicitly adding the entry to its own DbSet here avoids
+     * the ambiguity entirely: EF Core tracks it as Added unambiguously, then relationship
+     * fixup (Session already has this entry in its tracked Entries collection) sets the
+     * shadow SessionId foreign key correctly on save. */
+    public async Task AddEntryAsync(SessionEntry entry)
+    {
+        Context.SessionEntries.Add(entry);
+        await Context.SaveChangesAsync();
+    }
 }
