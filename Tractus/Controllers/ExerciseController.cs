@@ -78,4 +78,14 @@ public class ExerciseController : ControllerBase
         exerciseService.Delete(exercise);
         return NoContent();
     }
+
+    // SOLUTION (phase-08 Challenge 3): PATCH — changes one field on a resource that
+    // already fully exists, the same reasoning as SessionController's mark-done action.
+    [HttpPatch("{id}/category")]
+    public async Task<ActionResult<ExerciseResponse>> Reclassify([FromRoute] Guid id, [FromBody] ReclassifyRequest request)
+    {
+        await exerciseService.UpdateCategoryAsync(id, request.NewCategory);
+        var exercise = await exerciseService.GetByIdAsync(id);
+        return Ok(exercise!.ToResponse());
+    }
 }

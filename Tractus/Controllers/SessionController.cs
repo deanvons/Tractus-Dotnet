@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Tractus.Domain;
 using Tractus.Dtos;
 using Tractus.Mapping;
 using Tractus.Services;
@@ -77,5 +78,14 @@ public class SessionController : ControllerBase
 
         sessionService.Delete(session);
         return NoContent();
+    }
+
+    // SOLUTION (phase-08 Challenge 5, stretch): a thin pass-through to
+    // ISessionService.SummarizeSiRiskAsync() — the controller's entire job here is
+    // still just bind, call the service, return.
+    [HttpGet("{sessionId}/si-risk-summary")]
+    public async Task<ActionResult<IReadOnlyDictionary<SiRiskLevel, int>>> GetSiRiskSummary([FromRoute] Guid sessionId)
+    {
+        return Ok(await sessionService.SummarizeSiRiskAsync(sessionId));
     }
 }
