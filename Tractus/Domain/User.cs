@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Tractus.Domain;
 
 /* Represents an authenticated user of the Tractus system.
@@ -10,24 +12,40 @@ namespace Tractus.Domain;
  *
  * In phase-12, User will gain a Sub field (the Keycloak subject claim) when JWT
  * authentication is introduced. That field has no place on UserProfile, and training
- * history has no place on User — the separation earns its keep then. */
+ * history has no place on User — the separation earns its keep then.
+ *
+ * NOTE (phase-10): now a real EF Core entity. DbSet<User> Users maps, by EF Core's
+ * default pluralization convention, to a table named "Users" — which happens to dodge
+ * Postgres's reserved `user` keyword without any explicit [Table(...)] naming anywhere
+ * in this file. See the phase-10 README's "Why we made this decision" for why that's
+ * worth understanding, not just relying on. */
 public class User
 {
-    // All fields are readonly — a user's identity does not change after creation.
-    private readonly Guid id;
-    private readonly string username;
-    private readonly string email;
+    // All properties are private-set auto-properties — see the phase-05 README for why
+    // phase-01's readonly fields became this shape instead.
+    [Key]
+    public Guid Id { get; private set; }
+
+    [Required]
+    [MaxLength(100)]
+    public string Username { get; private set; } = null!;
+
+    [Required]
+    [MaxLength(255)]
+    [EmailAddress]
+    public string Email { get; private set; } = null!;
 
     public User(Guid id, string username, string email)
     {
-        this.id = id;
-        this.username = username;
-        this.email = email;
+        Id = id;
+        Username = username;
+        Email = email;
     }
 
-    public Guid Id => id;
-    public string Username => username;
-    public string Email => email;
+    // NOTE: EF Core materialization constructor.
+    private User()
+    {
+    }
 
-    public override string ToString() => $"User{{Username='{username}', Email='{email}'}}";
+    public override string ToString() => $"User{{Username='{Username}', Email='{Email}'}}";
 }

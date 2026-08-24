@@ -141,6 +141,27 @@ namespace Tractus.Migrations
                     b.ToTable("TrainingWeeks");
                 });
 
+            modelBuilder.Entity("Tractus.Domain.User", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Users");
+                });
+
             modelBuilder.Entity("Tractus.Domain.Session", b =>
                 {
                     b.HasOne("Tractus.Domain.TrainingWeek", null)

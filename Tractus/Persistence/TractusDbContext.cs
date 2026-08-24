@@ -20,6 +20,11 @@ public class TractusDbContext : DbContext
     public DbSet<SessionEntry> SessionEntries => Set<SessionEntry>();
     public DbSet<TrainingWeek> TrainingWeeks => Set<TrainingWeek>();
 
+    // NOTE (phase-10): "Users" — EF Core's default pluralization convention dodges
+    // Postgres's reserved `user` keyword by accident, not by an explicit [Table(...)].
+    // See the phase-10 README.
+    public DbSet<User> Users => Set<User>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         /* Session -> SessionEntry: one-to-many, with a shadow "SessionId" foreign key
